@@ -1,6 +1,6 @@
 [package]
 name = "claude-storm"
-version = "0.6.7"
+version = "0.7.0"
 description = "Desktop console to run many Claude Code sessions in parallel across the repos of a project"
 license = "Apache-2.0"
 authors = ["Ever Hernandez (@everhdezz)"]
@@ -32,6 +32,9 @@ portable-pty = "0.9"
 vt100 = "0.15"
 chrono-tz = "0.10"
 tauri-plugin-notification = "2"
+tokio-tungstenite = "0.24"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+base64 = "0.22"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

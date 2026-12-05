@@ -1,3 +1,4 @@
+import { servicesHost } from "../../utils/machine";
 import { ActionIcon, Badge, Group, Menu, ScrollArea, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import {
   IconCheck,
@@ -190,7 +191,7 @@ function ServiceOutput({ selection, onRun }: { selection: Selection; onRun: (rep
               variant="subtle"
               color="gray"
               size="sm"
-              onClick={() => openUrl(`http://localhost:${process.port}`)}
+              onClick={async () => openUrl(`http://${await servicesHost()}:${process.port}`)}
               aria-label={t("Open in browser")}
             >
               <IconExternalLink size={15} />

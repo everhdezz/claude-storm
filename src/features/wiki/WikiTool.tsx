@@ -1,3 +1,4 @@
+import { FILES_ARE_LOCAL } from "../../utils/machine";
 import { useEffect, useState } from "react";
 import { ActionIcon, Text, Tooltip } from "@mantine/core";
 import { modals } from "@mantine/modals";
@@ -83,11 +84,13 @@ export function WikiTool({ style, onMinimize }: { style?: React.CSSProperties; o
               <IconRefresh size={14} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label={t("Show in Finder")}>
-            <ActionIcon variant="subtle" color="gray" size="sm" onClick={reveal} aria-label={t("Show in Finder")}>
-              <IconExternalLink size={14} />
-            </ActionIcon>
-          </Tooltip>
+          {FILES_ARE_LOCAL && (
+            <Tooltip label={t("Show in Finder")}>
+              <ActionIcon variant="subtle" color="gray" size="sm" onClick={reveal} aria-label={t("Show in Finder")}>
+                <IconExternalLink size={14} />
+              </ActionIcon>
+            </Tooltip>
+          )}
         </>
       }
     >

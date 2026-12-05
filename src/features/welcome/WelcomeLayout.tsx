@@ -11,7 +11,10 @@ interface NavEntry {
   label: string;
 }
 
-const NAV: NavEntry[] = [{ to: "/", label: t("Projects") }];
+const NAV: NavEntry[] = [
+  { to: "/", label: t("Projects") },
+  { to: "/servers", label: t("Servers") },
+];
 
 /** Two-column JetBrains-like welcome shell: navigation on the left, active pane on the right. */
 export function WelcomeLayout() {

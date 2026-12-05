@@ -17,6 +17,64 @@ pub struct AppData {
     pub accounts: Vec<ClaudeAccount>,
     #[serde(default)]
     pub settings: AppSettings,
+    /// Server mode: this machine runs the work and other ClaudeStorm apps connect to it.
+    #[serde(default)]
+    pub server: ServerSettings,
+    /// Client side: other machines (in server mode) this app shows projects from.
+    #[serde(default)]
+    pub remote_servers: Vec<RemoteServer>,
+}
+
+/// Port the gateway listens on unless changed.
+pub const DEFAULT_SERVER_PORT: u16 = 47823;
+
+fn default_server_port() -> u16 {
+    DEFAULT_SERVER_PORT
+}
+
+/// Server mode settings, only ever read on this machine (never sent to a remote client).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_server_port")]
+    pub port: u16,
+    /// Name clients show for this machine; the hostname when empty.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub clients: Vec<PairedClient>,
+}
+
+impl Default for ServerSettings {
+    fn default() -> Self {
+        Self { enabled: false, port: DEFAULT_SERVER_PORT, name: None, clients: Vec::new() }
+    }
+}
+
+/// A client allowed to connect, identified by the token it received when pairing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedClient {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub last_seen: Option<DateTime<Utc>>,
+}
+
+/// A machine in server mode this app connects to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteServer {
+    /// Local id (letters and digits only, used in window labels).
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub token: String,
 }
 
 /// Global preferences.

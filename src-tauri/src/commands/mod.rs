@@ -4,6 +4,7 @@ pub mod keep_awake;
 pub mod processes;
 pub mod profiles;
 pub mod projects;
+pub mod remote;
 pub mod repos;
 pub mod sessions;
 pub mod settings;

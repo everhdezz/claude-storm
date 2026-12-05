@@ -1,3 +1,5 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { isRemoteWindow } from "../../api/tauri";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -98,6 +100,9 @@ export function LoginWizard({ opened, reconnect, onClose, onCreated }: LoginWiza
     if (p.stage === "browser") {
       setBrowserOpened(!!p.url);
       setManualUrl(p.manualUrl ?? p.url);
+      // The server opened its own browser; the person is here, so open the manual-code URL here.
+      const here = p.manualUrl ?? p.url;
+      if (isRemoteWindow() && here) openUrl(here).catch(() => undefined);
     } else if (p.stage === "codeInvalid") {
       setCodeError(p.message);
     } else if (p.stage === "authorized") {
@@ -295,7 +300,7 @@ export function LoginWizard({ opened, reconnect, onClose, onCreated }: LoginWiza
             </Text>
           </Group>
           <Group justify="center" gap="xs">
-            <Button size="xs" variant="default" leftSection={<IconExternalLink size={14} />} disabled={!loginId || !manualUrl} onClick={() => loginId && reopenLoginUrl(loginId)}>
+            <Button size="xs" variant="default" leftSection={<IconExternalLink size={14} />} disabled={!loginId || !manualUrl} onClick={() => (isRemoteWindow() ? manualUrl && openUrl(manualUrl) : loginId && reopenLoginUrl(loginId))}>
               {t("Open again")}
             </Button>
             <Button

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SESSION_DELTA, SESSION_ITEM, SESSION_TOKENS, sessionHistory } from "../../api/sessions";
 import { useTauriEvent } from "../../hooks/useTauriEvent";
 import type { ChatItem } from "../../types";
@@ -10,15 +10,29 @@ export function useSessionChat(sessionId: string) {
   const [loading, setLoading] = useState(true);
   const [turnTokens, setTurnTokens] = useState(0);
 
+  // Items that arrive while the history loads (likely over a remote connection) would be lost when
+  // the history replaces the list; they wait here and are appended unless the history has them.
+  const early = useRef<ChatItem[] | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     setItems([]);
     setStreaming("");
     setTurnTokens(0);
     setLoading(true);
+    early.current = [];
     sessionHistory(sessionId)
-      .then((history) => !cancelled && setItems(history))
-      .finally(() => !cancelled && setLoading(false));
+      .then((history) => {
+        if (cancelled) return;
+        const extra = early.current ?? [];
+        const tail = JSON.stringify(history.slice(-extra.length));
+        setItems(extra.length > 0 && tail !== JSON.stringify(extra) ? [...history, ...extra] : history);
+      })
+      .finally(() => {
+        if (cancelled) return;
+        early.current = null;
+        setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -26,6 +40,10 @@ export function useSessionChat(sessionId: string) {
 
   useTauriEvent<{ sessionId: string; item: ChatItem }>(SESSION_ITEM, (e) => {
     if (e.sessionId !== sessionId) return;
+    if (early.current) {
+      early.current.push(e.item);
+      return;
+    }
     setItems((prev) => [...prev, e.item]);
     if (e.item.kind === "prompt") setTurnTokens(0);
     if (e.item.kind === "text" || e.item.kind === "result" || e.item.kind === "toolUse") setStreaming("");

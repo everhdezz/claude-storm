@@ -1,3 +1,4 @@
+import { FILES_ARE_LOCAL } from "../../utils/machine";
 import { useEffect, useState } from "react";
 import { Button, Center, Group, Loader, Modal, Stack, Text } from "@mantine/core";
 import { IconFileOff, IconFolderOpen } from "@tabler/icons-react";
@@ -122,11 +123,13 @@ export function AttachmentViewer({ attachment, onClose }: { attachment: Attachme
             </Stack>
           )}
         </div>
-        <Group justify="flex-end">
-          <Button size="xs" variant="default" leftSection={<IconFolderOpen size={14} />} onClick={reveal}>
-            {t("Show in Finder")}
-          </Button>
-        </Group>
+        {FILES_ARE_LOCAL && (
+          <Group justify="flex-end">
+            <Button size="xs" variant="default" leftSection={<IconFolderOpen size={14} />} onClick={reveal}>
+              {t("Show in Finder")}
+            </Button>
+          </Group>
+        )}
       </Stack>
     </Modal>
   );

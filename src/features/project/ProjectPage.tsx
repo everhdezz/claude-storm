@@ -107,7 +107,9 @@ function ProjectWorkspace({ project }: { project: Project }) {
     tabs.open(tab);
   }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useTauriEvent<string>(SESSION_DELETED, (id) => tabs.closeWhere((t) => t.kind === "chat" && t.sessionId === id));
+  useTauriEvent<{ projectId: string; sessionId: string }>(SESSION_DELETED, (e) =>
+    tabs.closeWhere((t) => t.kind === "chat" && t.sessionId === e.sessionId),
+  );
 
   // Pages deleted from the wiki (here or by Claude) close their tabs.
   useEffect(() => {

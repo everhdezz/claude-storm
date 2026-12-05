@@ -38,7 +38,9 @@ export function useSessions(projectId: string, selectedId: string | null, notifi
     });
   });
 
-  useTauriEvent<string>(SESSION_DELETED, (id) => setSessions((prev) => prev.filter((s) => s.id !== id)));
+  useTauriEvent<{ projectId: string; sessionId: string }>(SESSION_DELETED, (e) => {
+    if (e.projectId === projectId) setSessions((prev) => prev.filter((s) => s.id !== e.sessionId));
+  });
 
   return sessions;
 }

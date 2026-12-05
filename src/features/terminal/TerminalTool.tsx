@@ -1,7 +1,7 @@
+import { projectHomeDir } from "../../utils/machine";
 import { useEffect, useRef, useState } from "react";
 import { ActionIcon, Menu, Text, Tooltip } from "@mantine/core";
 import { IconChevronDown, IconPlus, IconX } from "@tabler/icons-react";
-import { homeDir } from "@tauri-apps/api/path";
 import { Island } from "../../components/ide/Island";
 import { useProjectContext } from "../project/ProjectContext";
 import { XtermView } from "./XtermView";
@@ -49,7 +49,7 @@ export function TerminalTool({ visible, request, saved, onTabsChange, style, onM
   const opening = useRef(false);
 
   async function add(cwd?: string) {
-    const folder = cwd ?? project.repos[0]?.path ?? (await homeDir());
+    const folder = cwd ?? project.repos[0]?.path ?? (await projectHomeDir());
     counter += 1;
     const tab = { key: `t${counter}`, cwd: folder, title: folder.split(/[\\/]/).pop() || folder };
     setTabs((prev) => [...prev, tab]);
@@ -120,7 +120,7 @@ export function TerminalTool({ visible, request, saved, onTabsChange, style, onM
               {r.name}
             </Menu.Item>
           ))}
-          <Menu.Item onClick={async () => add(await homeDir())}>{t("Home folder")}</Menu.Item>
+          <Menu.Item onClick={async () => add(await projectHomeDir())}>{t("Home folder")}</Menu.Item>
         </Menu.Dropdown>
       </Menu>
     </>

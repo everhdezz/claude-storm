@@ -2,6 +2,7 @@ mod accounts;
 mod commands;
 mod detect;
 mod error;
+mod events;
 mod git;
 mod i18n;
 mod keep_awake;
@@ -9,6 +10,7 @@ mod login;
 mod mcp;
 mod models;
 mod proc_tree;
+mod remote;
 mod process_manager;
 mod profiles;
 mod pty;
@@ -44,14 +46,26 @@ pub fn run() {
         .manage(std::sync::Arc::new(search::FileLists::default()))
         .manage(LoginManager::default())
         .manage(mcp::McpState::default())
+        .manage(remote::server::Gateway::default())
+        .manage(remote::client::RemoteHub::default())
         .setup(|app| {
             std::thread::spawn(|| {
                 shell_env::login_env();
             });
-            let dir = app.path().app_data_dir()?;
+            let dir = data_dir(app.path().app_data_dir()?);
             app.state::<UsageService>().load_from(&dir);
             app.manage(Store::load(dir)?);
             mcp::start(app.handle().clone());
+            remote::server::apply(app.handle());
+            app.state::<remote::client::RemoteHub>().start_all(app.handle());
+            if server_mode(app.handle()) {
+                let _ = commands::keep_awake::set_keep_awake(app.handle().clone(), app.state(), true);
+            }
+            if std::env::args().any(|a| a == "--background") {
+                if let Some(welcome) = app.get_webview_window(commands::windows::WELCOME_LABEL) {
+                    let _ = welcome.hide();
+                }
+            }
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let store = handle.state::<Store>();
@@ -70,18 +84,29 @@ pub fn run() {
                     eprintln!("CLAUDE_STORM_OPEN_PROJECT failed: {err}");
                 }
             }
+            #[cfg(debug_assertions)]
+            if let Some((server, project)) = std::env::var("CLAUDE_STORM_OPEN_REMOTE").ok().as_deref().and_then(|v| v.split_once(':')) {
+                if let Err(err) = commands::remote::open_remote_project_window(app.handle().clone(), server.into(), project.into(), None) {
+                    eprintln!("CLAUDE_STORM_OPEN_REMOTE failed: {err}");
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::Destroyed = event {
+                let remote = window.label().starts_with(remote::REMOTE_LABEL_PREFIX);
                 if let Some(project_id) = project_id_from_label(window.label()) {
-                    window.app_handle().state::<ProcessManager>().stop_project(project_id);
-                    window.app_handle().state::<TerminalManager>().close_project(project_id);
-                    window.app_handle().state::<SessionManager>().stop_project(window.app_handle(), project_id);
-                    notify_projects_changed(window.app_handle());
-                    if no_windows_left(window.app_handle()) {
-                        let _ = show_welcome(window.app_handle());
+                    // In server mode the work keeps going for the remote clients (and for when
+                    // the window is opened again); otherwise closing the window ends it.
+                    if !server_mode(window.app_handle()) {
+                        window.app_handle().state::<ProcessManager>().stop_project(project_id);
+                        window.app_handle().state::<TerminalManager>().close_project(project_id);
+                        window.app_handle().state::<SessionManager>().stop_project(window.app_handle(), project_id);
                     }
+                    notify_projects_changed(window.app_handle());
+                }
+                if (remote || project_id_from_label(window.label()).is_some()) && no_windows_left(window.app_handle()) {
+                    let _ = show_welcome(window.app_handle());
                 }
             }
         })
@@ -185,15 +210,35 @@ pub fn run() {
             commands::settings::set_max_parallel_sessions,
             commands::settings::set_project_account,
             commands::settings::set_project_color,
+            commands::remote::server_mode_get,
+            commands::remote::server_mode_set,
+            commands::remote::server_pairing_code,
+            commands::remote::server_revoke_client,
+            commands::remote::server_launch_at_login,
+            commands::remote::remote_servers,
+            commands::remote::remote_server_add,
+            commands::remote::remote_server_update,
+            commands::remote::remote_server_remove,
+            commands::remote::remote_reconnect,
+            commands::remote::remote_call,
+            commands::remote::remote_terminal_open,
+            commands::remote::remote_upload,
+            commands::remote::remote_server_info,
+            commands::remote::open_remote_project_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building claude-storm");
 
     app.run(|handle, event| {
         if let RunEvent::ExitRequested { code: None, api, .. } = &event {
-            if !no_windows_left(handle) {
+            // A server keeps running with no window (Cmd+Q still quits: it sends a code).
+            if !no_windows_left(handle) || server_mode(handle) {
                 api.prevent_exit();
             }
+        }
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { has_visible_windows: false, .. } = &event {
+            let _ = show_welcome(handle);
         }
         if let RunEvent::Exit = event {
             handle.state::<ProcessManager>().kill_all_blocking();
@@ -203,4 +248,21 @@ pub fn run() {
             handle.state::<LoginManager>().cancel_all();
         }
     });
+}
+
+/// True while this machine is in server mode.
+fn server_mode<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    app.try_state::<Store>().is_some_and(|s| s.read(|d| d.server.enabled))
+}
+
+/// App data folder; debug builds accept `CLAUDE_STORM_DATA_DIR` to run a second instance
+/// (e.g. a local test server) with its own data.
+fn data_dir(default: std::path::PathBuf) -> std::path::PathBuf {
+    #[cfg(debug_assertions)]
+    if let Ok(dir) = std::env::var("CLAUDE_STORM_DATA_DIR") {
+        if !dir.trim().is_empty() {
+            return std::path::PathBuf::from(dir);
+        }
+    }
+    default
 }

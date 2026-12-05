@@ -6,6 +6,7 @@ import { GeneralSettings } from "./GeneralSettings";
 import { ModelsSettings } from "./ModelsSettings";
 import classes from "./settings.module.css";
 import { t } from "../../i18n";
+import { isRemoteWindow } from "../../api/tauri";
 
 export type SettingsSection = "accounts" | "models" | "appearance" | "general";
 
@@ -40,7 +41,9 @@ export function SettingsModal({ section, onSection, onClose }: SettingsModalProp
             />
           ))}
           <Text size="xs" c="dimmed" mt="auto" px="xs">
-            {t("Accounts, models and limits are global to every project.")}
+            {isRemoteWindow()
+              ? t("These are the settings of the remote server: its accounts, models and limits.")
+              : t("Accounts, models and limits are global to every project.")}
           </Text>
         </nav>
         <div className={classes.content}>

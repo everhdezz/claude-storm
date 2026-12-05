@@ -6,9 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
-use crate::commands::windows::project_window_label;
 
 use crate::error::{AppError, AppResult};
 
@@ -38,14 +37,19 @@ pub fn root<R: Runtime>(app: &AppHandle<R>, project_id: &str) -> AppResult<PathB
     if project_id.is_empty() || project_id.contains(['/', '\\', '.']) {
         return Err(AppError::msg("Invalid project id"));
     }
-    let dir = app.path().app_data_dir()?.join("wiki").join(project_id);
+    // The store's folder is the app data dir (or the test instance's own one in debug builds).
+    let base = match app.try_state::<crate::store::Store>() {
+        Some(store) => store.dir(),
+        None => app.path().app_data_dir()?,
+    };
+    let dir = base.join("wiki").join(project_id);
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
 
 /// Tells the project window that its wiki changed outside the UI (e.g. Claude edited it).
 pub fn emit_changed<R: Runtime>(app: &AppHandle<R>, project_id: &str, paths: &[&str]) {
-    let _ = app.emit_to(project_window_label(project_id).as_str(), WIKI_CHANGED, WikiChanged { project_id, paths });
+    crate::events::emit_project(app, project_id, WIKI_CHANGED, &WikiChanged { project_id, paths });
 }
 
 pub const WIKI_CHANGED: &str = "wiki-changed";

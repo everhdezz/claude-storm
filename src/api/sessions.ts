@@ -1,6 +1,6 @@
 import type { ApprovalDecision, AppSettings, CatalogModel, ChatItem, ClaudeAccount, NewSessionInput, PendingMessage, RepoDiff, Session, SessionFolder, WorktreeCleanup } from "../types";
 import { invoke } from "@tauri-apps/api/core";
-import { call, errorMessage } from "./tauri";
+import { call, currentServerId, errorMessage } from "./tauri";
 import { t } from "../i18n";
 
 export const SESSION_CHANGED = "session-changed";
@@ -121,6 +121,7 @@ export function sessionFolders(sessionId: string): Promise<SessionFolder[]> {
 /** Writes a file pasted from the clipboard to disk and returns its path, ready to attach. */
 export async function savePastedFile(file: File, name = file.name): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  if (currentServerId()) return call("save_pasted_file", { name, data: toBase64(bytes) });
   try {
     return await invoke<string>("save_pasted_file", bytes, { headers: { "x-file-name": encodeURIComponent(name) } });
   } catch (err) {
@@ -152,6 +153,7 @@ function attachmentArgs(ref: AttachmentRef) {
 
 /** Raw bytes of an attachment, for the viewer. */
 export async function attachmentBytes(ref: AttachmentRef): Promise<ArrayBuffer> {
+  if (currentServerId()) return fromBase64(await call<string>("attachment_bytes", attachmentArgs(ref)));
   try {
     return await invoke<ArrayBuffer>("attachment_bytes", attachmentArgs(ref));
   } catch (err) {
@@ -162,4 +164,18 @@ export async function attachmentBytes(ref: AttachmentRef): Promise<ArrayBuffer> 
 /** Full path of an attachment on disk. */
 export function attachmentPath(ref: AttachmentRef): Promise<string> {
   return call("attachment_path_of", attachmentArgs(ref));
+}
+
+/** Base64 of some bytes (binary payloads travel to remote servers inside JSON). */
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function fromBase64(text: string): ArrayBuffer {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
 }

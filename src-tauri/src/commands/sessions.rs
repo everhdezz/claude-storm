@@ -371,11 +371,11 @@ pub async fn delete_session(
     })?;
     History::new(&store.dir()).remove(&session_id);
     let _ = std::fs::remove_dir_all(store.dir().join("sessions").join(&session_id));
-    let _ = tauri::Emitter::emit_to(
+    crate::events::emit_project(
         &app,
-        crate::commands::windows::project_window_label(&session.project_id).as_str(),
+        &session.project_id,
         "session-deleted",
-        &session_id,
+        &serde_json::json!({ "projectId": session.project_id, "sessionId": session_id }),
     );
     Ok(())
 }
@@ -443,7 +443,12 @@ pub fn save_pasted_file(store: State<Store>, request: tauri::ipc::Request) -> Ap
         return Err(AppError::msg("Expected the file's raw bytes"));
     };
     let raw_name = request.headers().get("x-file-name").and_then(|v| v.to_str().ok()).unwrap_or("pegado");
-    let name = pasted_file_name(&percent_decode(raw_name));
+    save_pasted_bytes(&store, &percent_decode(raw_name), bytes)
+}
+
+/// Writes an uploaded or pasted file into its own folder under `pasted/` and returns its path.
+pub fn save_pasted_bytes(store: &Store, raw_name: &str, bytes: &[u8]) -> AppResult<String> {
+    let name = pasted_file_name(raw_name);
     let dir = store.dir().join("pasted").join(new_id());
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(name);
@@ -481,6 +486,22 @@ pub fn attachment_path_of(store: State<Store>, path: Option<String>, session_id:
 #[tauri::command]
 pub fn attachment_bytes(store: State<Store>, path: Option<String>, session_id: Option<String>, name: Option<String>) -> AppResult<tauri::ipc::Response> {
     let file = attachment_path(&store, path, session_id, name)?;
+    Ok(tauri::ipc::Response::new(read_attachment(&file)?))
+}
+
+/// Same as `attachment_bytes` for a remote client: a free `path` must be inside this app's own
+/// folder (pasted or uploaded files, chat attachments), never anywhere on the disk.
+pub fn attachment_bytes_confined(store: &Store, path: Option<String>, session_id: Option<String>, name: Option<String>) -> AppResult<Vec<u8>> {
+    let file = attachment_path(store, path, session_id, name)?;
+    let root = store.dir().canonicalize()?;
+    let real = file.canonicalize().map_err(|_| AppError::msg("The file no longer exists."))?;
+    if !real.starts_with(&root) {
+        return Err(AppError::msg("This file cannot be read remotely."));
+    }
+    read_attachment(&real)
+}
+
+fn read_attachment(file: &std::path::Path) -> AppResult<Vec<u8>> {
     let meta = std::fs::metadata(&file).map_err(|_| AppError::msg("The file no longer exists."))?;
     if !meta.is_file() {
         return Err(AppError::msg("It is not a file."));
@@ -488,7 +509,7 @@ pub fn attachment_bytes(store: State<Store>, path: Option<String>, session_id: O
     if meta.len() > MAX_PREVIEW_BYTES {
         return Err(AppError::msg("The file is too large to preview."));
     }
-    Ok(tauri::ipc::Response::new(std::fs::read(&file)?))
+    Ok(std::fs::read(file)?)
 }
 
 /// Keeps only the file name part, without separators, so it cannot escape the target folder.

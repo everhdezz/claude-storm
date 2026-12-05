@@ -1,3 +1,4 @@
+import { FILES_ARE_LOCAL } from "../../utils/machine";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragOverEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, type SortingStrategy, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -414,15 +415,19 @@ function RepoNode({ repo, open, onToggle, onEdit, groups, currentGroupId, onMove
               <Menu.Item leftSection={<IconSettings size={13} />} onClick={onEdit}>
                 {t("Configure repo…")}
               </Menu.Item>
-              <Menu.Item leftSection={<IconCode size={13} />} onClick={() => openInEditor(repo.path).catch((err) => notifyError(err))}>
-                {t("Open in {editor}", { editor: settings.editor })}
-              </Menu.Item>
+              {FILES_ARE_LOCAL && (
+                <Menu.Item leftSection={<IconCode size={13} />} onClick={() => openInEditor(repo.path).catch((err) => notifyError(err))}>
+                  {t("Open in {editor}", { editor: settings.editor })}
+                </Menu.Item>
+              )}
               <Menu.Item leftSection={<IconTerminal2 size={13} />} onClick={() => openTerminalAt(repo.path)}>
                 {t("Open terminal here")}
               </Menu.Item>
-              <Menu.Item leftSection={<IconFolderOpen size={13} />} onClick={() => revealItemInDir(repo.path)}>
-                {t("Show in folder")}
-              </Menu.Item>
+              {FILES_ARE_LOCAL && (
+                <Menu.Item leftSection={<IconFolderOpen size={13} />} onClick={() => revealItemInDir(repo.path)}>
+                  {t("Show in folder")}
+                </Menu.Item>
+              )}
               {(groups.length > 0 || currentGroupId) && (
                 <>
                   <Menu.Divider />

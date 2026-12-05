@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::{AppError, AppResult};
 use crate::pty;
@@ -135,9 +135,10 @@ impl LoginManager {
             let mut announced_url = false;
             let mut seen_invalid = 0;
             let emit = |stage: &'static str, url: Option<String>, manual: Option<String>, message: Option<String>, details: Option<String>| {
-                let _ = app.emit(
+                crate::events::emit_global(
+                    &app,
                     LOGIN_PROGRESS,
-                    LoginProgress { login_id: id.clone(), account_id: account.clone(), stage, url, manual_url: manual, message, details },
+                    &LoginProgress { login_id: id.clone(), account_id: account.clone(), stage, url, manual_url: manual, message, details },
                 );
             };
             let text = |buf: &Arc<Mutex<Vec<u8>>>| crate::process_manager::strip_ansi(&String::from_utf8_lossy(&buf.lock().unwrap()));

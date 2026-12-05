@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use crate::accounts;
 use crate::commands::projects::notify_projects_changed;
@@ -78,7 +78,7 @@ fn view(store: &Store) -> SettingsView {
 
 /// Notifies every window that settings changed.
 pub fn broadcast<R: tauri::Runtime>(app: &tauri::AppHandle<R>, store: &Store) {
-    let _ = app.emit(SETTINGS_CHANGED, view(store));
+    crate::events::emit_global(app, SETTINGS_CHANGED, &view(store));
 }
 
 /// Returns the global settings.

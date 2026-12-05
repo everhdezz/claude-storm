@@ -1,5 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
-import { call } from "./tauri";
+import { call, callLocal, currentServerId } from "./tauri";
 
 export type TerminalEvent = { kind: "output"; data: string } | { kind: "exit" };
 
@@ -20,6 +20,8 @@ export function openTerminal(
 ): Promise<TerminalInfo> {
   const channel = new Channel<TerminalEvent>();
   channel.onmessage = onEvent;
+  const serverId = currentServerId();
+  if (serverId) return callLocal("remote_terminal_open", { serverId, projectId, cwd, cols, rows, onEvent: channel });
   return call("terminal_open", { projectId, cwd, cols, rows, onEvent: channel });
 }
 

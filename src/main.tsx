@@ -13,11 +13,12 @@ import "./styles.css";
 import { theme } from "./theme";
 import { openLinksInBrowser } from "./utils/externalLinks";
 import { detectLocale, setLocale, t, type LanguagePref } from "./i18n";
+import { isRemoteWindow, remoteWindowProjectId } from "./api/tauri";
 
 /** Points the hash router at the right screen based on the Tauri window label. */
 function syncInitialRoute(): void {
   const label = getCurrentWindow().label;
-  const projectId = label.startsWith("project-") ? label.slice("project-".length) : null;
+  const projectId = label.startsWith("project-") ? label.slice("project-".length) : remoteWindowProjectId();
   const target = projectId ? `#/project/${projectId}` : "#/";
   if (!window.location.hash.startsWith(target)) window.location.hash = target;
 }
@@ -34,7 +35,9 @@ async function applyLanguage(): Promise<void> {
   setLocale(locale);
   invoke("set_ui_locale", { locale }).catch(() => undefined);
   const win = getCurrentWindow();
-  if (!win.label.startsWith("project-")) win.setTitle(t("Welcome to ClaudeStorm")).catch(() => undefined);
+  if (win.label === "main") win.setTitle(t("Welcome to ClaudeStorm")).catch(() => undefined);
+  // Remote windows hear the server's settings, not this machine's language.
+  if (isRemoteWindow()) return;
   listen<{ language?: LanguagePref }>("settings-changed", (e) => {
     if ((e.payload?.language ?? "auto") !== pref) window.location.reload();
   }).catch(() => undefined);
@@ -50,12 +53,15 @@ async function bootstrap(): Promise<void> {
   await applyLanguage();
   openLinksInBrowser();
   const { router } = await import("./router");
+  const { RemoteRoot } = await import("./features/remote/RemoteRoot");
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <MantineProvider theme={theme} defaultColorScheme="dark">
         <ModalsProvider>
           <Notifications position="bottom-right" />
-          <RouterProvider router={router} />
+          <RemoteRoot>
+            <RouterProvider router={router} />
+          </RemoteRoot>
         </ModalsProvider>
       </MantineProvider>
     </React.StrictMode>,

@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use crate::error::AppResult;
 use crate::keep_awake::{KeepAwake, KeepAwakeState};
@@ -16,6 +16,6 @@ pub fn keep_awake_state(keep_awake: State<KeepAwake>) -> KeepAwakeState {
 #[tauri::command]
 pub fn set_keep_awake(app: AppHandle, keep_awake: State<KeepAwake>, on: bool) -> AppResult<KeepAwakeState> {
     let state = keep_awake.set(on)?;
-    let _ = app.emit(KEEP_AWAKE_CHANGED, state);
+    crate::events::emit_global(&app, KEEP_AWAKE_CHANGED, &state);
     Ok(state)
 }

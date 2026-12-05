@@ -1,5 +1,5 @@
 use chrono::Utc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::commands::windows::project_window_label;
 use crate::error::{AppError, AppResult};
@@ -11,7 +11,7 @@ pub const PROJECTS_CHANGED: &str = "projects-changed";
 
 /// Notifies all windows that project data changed.
 pub fn notify_projects_changed<R: tauri::Runtime>(app: &AppHandle<R>) {
-    let _ = app.emit(PROJECTS_CHANGED, ());
+    crate::events::emit_global(app, PROJECTS_CHANGED, &());
 }
 
 /// Validates and trims a project name.

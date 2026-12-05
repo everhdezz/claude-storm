@@ -1,3 +1,4 @@
+import { FILES_ARE_LOCAL } from "../../utils/machine";
 import { useState, type ReactNode } from "react";
 import { Group, Loader, Menu, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { modals } from "@mantine/modals";
@@ -247,9 +248,11 @@ function BranchRow({ branch, current, onCheckout, onNewFrom, onMerge, onRename, 
             <Menu.Item leftSection={<IconTerminal2 size={14} />} onClick={() => openTerminalAt(held)}>
               {t("Terminal in the worktree")}
             </Menu.Item>
-            <Menu.Item leftSection={<IconCode size={14} />} onClick={() => openInEditor(held).catch((e) => notifyError(e))}>
-              {t("Open worktree in editor")}
-            </Menu.Item>
+            {FILES_ARE_LOCAL && (
+              <Menu.Item leftSection={<IconCode size={14} />} onClick={() => openInEditor(held).catch((e) => notifyError(e))}>
+                {t("Open worktree in editor")}
+              </Menu.Item>
+            )}
             <Menu.Divider />
           </>
         )}

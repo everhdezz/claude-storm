@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { ActionIcon, Group, Menu, ScrollArea, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconChevronDown, IconFolders, IconSearch, IconSettings } from "@tabler/icons-react";
+import { ActionIcon, Badge, Group, Menu, ScrollArea, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
+import { IconChevronDown, IconFolders, IconSearch, IconServer, IconSettings } from "@tabler/icons-react";
+import { currentServerId } from "../../api/tauri";
+import { useServerStatus } from "../remote/useRemoteStatus";
 import { focusWelcomeWindow, listProjects, openProjectWindow } from "../../api/projects";
 import { notifyError } from "../../hooks/notify";
 import type { ProjectSummary } from "../../types";
@@ -37,7 +39,7 @@ export function ProjectTitleBar({ projectId, projectName, color, onSettings, onS
 
   async function open(id: string) {
     try {
-      await openProjectWindow(id);
+      await openProjectWindow(id, projects.find((p) => p.id === id)?.name);
     } catch (err) {
       notifyError(err, t("Could not open the project"));
     }
@@ -123,6 +125,7 @@ export function ProjectTitleBar({ projectId, projectName, color, onSettings, onS
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
+      <ServerBadge />
       <div style={{ flex: 1 }} data-tauri-drag-region />
       <Tooltip label={t("Search everywhere (double ⇧ · ⌘⇧F for text)")}>
         <ActionIcon variant="subtle" color="gray" onClick={onSearch} aria-label={t("Search everywhere")}>
@@ -136,5 +139,22 @@ export function ProjectTitleBar({ projectId, projectName, color, onSettings, onS
         </ActionIcon>
       </Tooltip>
     </header>
+  );
+}
+
+/** In a remote project's window: which server it runs on and whether it is connected. */
+function ServerBadge() {
+  const serverId = currentServerId();
+  const { status, name } = useServerStatus(serverId);
+  if (!serverId) return null;
+  const color = status?.state === "connected" ? "teal" : status?.state === "disconnected" ? "red" : "yellow";
+  const label =
+    status?.state === "connected" ? t("Running on {server}", { server: name }) : status?.state === "disconnected" ? t("Disconnected") : t("Connecting…");
+  return (
+    <Tooltip label={label}>
+      <Badge ml={8} variant="light" color={color} leftSection={<IconServer size={12} />} style={{ textTransform: "none" }}>
+        {name || "…"}
+      </Badge>
+    </Tooltip>
   );
 }

@@ -1,6 +1,7 @@
 import { createHashRouter } from "react-router";
 import { WelcomeLayout } from "./features/welcome/WelcomeLayout";
 import { ProjectsPane } from "./features/welcome/ProjectsPane";
+import { ServersPane } from "./features/remote/ServersPane";
 import { ProjectPage } from "./features/project/ProjectPage";
 import { ChatHome } from "./features/sessions/ChatHome";
 import { SessionView } from "./features/sessions/SessionView";
@@ -10,7 +11,10 @@ export const router = createHashRouter([
   {
     path: "/",
     element: <WelcomeLayout />,
-    children: [{ index: true, element: <ProjectsPane /> }],
+    children: [
+      { index: true, element: <ProjectsPane /> },
+      { path: "servers", element: <ServersPane /> },
+    ],
   },
   {
     path: "/project/:projectId",

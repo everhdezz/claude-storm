@@ -6,11 +6,10 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
-use crate::commands::windows::project_window_label;
 use crate::error::{AppError, AppResult};
 use crate::proc_tree::{self, ProcessTree};
 
@@ -318,14 +317,13 @@ impl ProcessManager {
         while m.logs.len() > MAX_LOG_LINES {
             m.logs.pop_front();
         }
-        let label = project_window_label(&m.info.project_id);
-        let _ = app.emit_to(label.as_str(), PROCESS_LOG, LogEvent { process_id: id, repo_id: &m.info.repo_id, line: &line });
+        crate::events::emit_project(app, &m.info.project_id, PROCESS_LOG, &LogEvent { process_id: id, repo_id: &m.info.repo_id, line: &line });
     }
 }
 
 /// Sends the current status of a process to its project window.
 fn emit_status<R: Runtime>(app: &AppHandle<R>, info: &ProcessInfo) {
-    let _ = app.emit_to(project_window_label(&info.project_id).as_str(), PROCESS_STATUS, info);
+    crate::events::emit_project(app, &info.project_id, PROCESS_STATUS, info);
 }
 
 /// Streams a child pipe line by line into the log buffer.

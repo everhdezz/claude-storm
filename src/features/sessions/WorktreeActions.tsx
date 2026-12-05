@@ -1,3 +1,4 @@
+import { FILES_ARE_LOCAL } from "../../utils/machine";
 import { useState } from "react";
 import { ActionIcon, Loader, Menu, Tooltip } from "@mantine/core";
 import { IconCode, IconFolderOpen, IconPlayerPlay, IconTerminal2 } from "@tabler/icons-react";
@@ -48,19 +49,23 @@ export function WorktreeActions({ session }: { session: Session }) {
           {folders?.map((f) => (
             <div key={f.repoId}>
               {folders.length > 1 && <Menu.Label>{f.repoName}</Menu.Label>}
-              <Menu.Item
-                leftSection={<IconCode size={14} />}
-                disabled={!f.exists}
-                onClick={() => openInEditor(f.path).catch((e) => notifyError(e))}
-              >
-                {t("Open in {editor}", { editor: settings.editor })}
-              </Menu.Item>
+              {FILES_ARE_LOCAL && (
+                <Menu.Item
+                  leftSection={<IconCode size={14} />}
+                  disabled={!f.exists}
+                  onClick={() => openInEditor(f.path).catch((e) => notifyError(e))}
+                >
+                  {t("Open in {editor}", { editor: settings.editor })}
+                </Menu.Item>
+              )}
               <Menu.Item leftSection={<IconTerminal2 size={14} />} disabled={!f.exists} onClick={() => openTerminalAt(f.path)}>
                 {t("Terminal here")}
               </Menu.Item>
-              <Menu.Item leftSection={<IconFolderOpen size={14} />} disabled={!f.exists} onClick={() => revealItemInDir(f.path)}>
-                {t("Show in Finder")}
-              </Menu.Item>
+              {FILES_ARE_LOCAL && (
+                <Menu.Item leftSection={<IconFolderOpen size={14} />} disabled={!f.exists} onClick={() => revealItemInDir(f.path)}>
+                  {t("Show in Finder")}
+                </Menu.Item>
+              )}
             </div>
           ))}
         </Menu.Dropdown>

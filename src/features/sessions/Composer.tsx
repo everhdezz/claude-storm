@@ -1,3 +1,5 @@
+import { isRemoteWindow } from "../../api/tauri";
+import { uploadToServer } from "../../api/remote";
 import { useEffect, useRef, useState } from "react";
 import { ActionIcon, CloseButton, Group, Loader, Menu, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import {
@@ -83,7 +85,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<string[]>(draft.attachments);
   const [sending, setSending] = useState(false);
   const editor = useRef<MarkdownInputHandle>(null);
-  const dragging = useFileDrop(!blocked, addFiles);
+  const dragging = useFileDrop(!blocked, addLocalFiles);
   const [pasting, setPasting] = useState(0);
   const [viewing, setViewing] = useState<string | null>(null);
 
@@ -95,6 +97,19 @@ export function Composer({
 
   function addFiles(paths: string[]) {
     setAttachments((prev) => [...prev, ...paths.filter((p) => !prev.includes(p))]);
+  }
+
+  /** Attaches files of this machine; in a remote project they are first copied to the server. */
+  async function addLocalFiles(paths: string[]) {
+    if (!isRemoteWindow()) return addFiles(paths);
+    setPasting((n) => n + paths.length);
+    try {
+      addFiles(await uploadToServer(paths));
+    } catch (err) {
+      notifyError(err, t("Could not send the files to the server"));
+    } finally {
+      setPasting((n) => n - paths.length);
+    }
   }
 
   /** Attaches files from the clipboard (Finder copies, screenshots); plain text pastes normally. */
@@ -111,7 +126,7 @@ export function Composer({
     if (fileUrls.length === 0 && (files.length === 0 || onlyRendering)) return false;
     e.preventDefault();
     if (fileUrls.length > 0) {
-      addFiles(fileUrls.map((u) => decodeURIComponent(new URL(u).pathname)));
+      void addLocalFiles(fileUrls.map((u) => decodeURIComponent(new URL(u).pathname)));
       return true;
     }
     void pasteFiles(files);
@@ -136,8 +151,8 @@ export function Composer({
 
   async function pickFiles() {
     const picked = await open({ multiple: true, directory: false, title: t("Attach documents") });
-    if (Array.isArray(picked)) addFiles(picked);
-    else if (typeof picked === "string") addFiles([picked]);
+    if (Array.isArray(picked)) void addLocalFiles(picked);
+    else if (typeof picked === "string") void addLocalFiles([picked]);
   }
 
   async function submit() {

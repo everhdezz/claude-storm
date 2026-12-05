@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Runtime};
 
 use crate::error::AppError;
 use crate::usage::parser::{parse_usage, UsageBar};
@@ -98,7 +98,7 @@ impl UsageService {
         let snapshot = fetch(target).await;
         self.cache.lock().unwrap().insert(snapshot.profile_key.clone(), snapshot.clone());
         self.save();
-        let _ = app.emit(USAGE_UPDATED, &snapshot);
+        crate::events::emit_global(app, USAGE_UPDATED, &snapshot);
         snapshot
     }
 }
@@ -134,7 +134,7 @@ impl UsageService {
         }
         snapshot.fetched_at = Utc::now();
         snapshot.error = None;
-        let _ = app.emit(USAGE_UPDATED, &*snapshot);
+        crate::events::emit_global(app, USAGE_UPDATED, &*snapshot);
         drop(cache);
         self.save();
     }

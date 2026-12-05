@@ -4,10 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-use crate::commands::windows::project_window_label;
 use crate::error::{AppError, AppResult};
 use crate::i18n::tr;
 use crate::models::{PendingMessage, Session, SessionMode, SessionStatus};
@@ -98,7 +97,7 @@ pub fn awaits_worktree(session: &Session) -> bool {
 
 /// Emits a session's latest state to its project window.
 pub fn emit_session<R: Runtime>(app: &AppHandle<R>, session: &Session) {
-    let _ = app.emit_to(project_window_label(&session.project_id).as_str(), SESSION_CHANGED, session);
+    crate::events::emit_project(app, &session.project_id, SESSION_CHANGED, session);
 }
 
 impl SessionManager {
@@ -311,9 +310,8 @@ impl SessionManager {
         if let Err(err) = history.append(&session.id, &items) {
             eprintln!("could not write history of {}: {err}", session.id);
         }
-        let label = project_window_label(&session.project_id);
         for item in &items {
-            let _ = app.emit_to(label.as_str(), SESSION_ITEM, ItemEvent { session_id: &session.id, item });
+            crate::events::emit_project(app, &session.project_id, SESSION_ITEM, &ItemEvent { session_id: &session.id, item });
         }
     }
 
@@ -747,10 +745,10 @@ fn handle_line<R: Runtime>(app: &AppHandle<R>, id: &str, line: &str, turn: &mut 
     }
     let Ok(session) = app.state::<Store>().session(id) else { return };
     if let Some(text) = &parsed.delta {
-        let _ = app.emit_to(project_window_label(&session.project_id).as_str(), SESSION_DELTA, DeltaEvent { session_id: id, text });
+        crate::events::emit_project(app, &session.project_id, SESSION_DELTA, &DeltaEvent { session_id: id, text });
     }
     if let Some(output_tokens) = parsed.output_tokens {
-        let _ = app.emit_to(project_window_label(&session.project_id).as_str(), SESSION_TOKENS, TokensEvent { session_id: id, output_tokens });
+        crate::events::emit_project(app, &session.project_id, SESSION_TOKENS, &TokensEvent { session_id: id, output_tokens });
     }
     track_background(turn, &parsed);
     if let Some(tasks) = parsed.background.clone() {

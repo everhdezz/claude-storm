@@ -1,4 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
+import { isRemoteWindow } from "../../api/tauri";
+import { pickServerFolders } from "../remote/RemoteFolderPicker";
 import { addRepos } from "../../api/repos";
 import { notifyError, notifySuccess } from "../../hooks/notify";
 import { t, tn } from "../../i18n";
@@ -7,7 +9,9 @@ import { t, tn } from "../../i18n";
 export function useAddFolder(projectId: string) {
   return async function addFolder() {
     try {
-      const picked = await open({ directory: true, multiple: true, title: t("Select one or more repos") });
+      const picked = isRemoteWindow()
+        ? await pickServerFolders(t("Select one or more repos"))
+        : await open({ directory: true, multiple: true, title: t("Select one or more repos") });
       const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
       if (paths.length === 0) return;
       const added = await addRepos(projectId, paths);
