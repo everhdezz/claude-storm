@@ -82,6 +82,11 @@ export function uploadToServer(paths: string[]): Promise<string[]> {
   return callLocal("remote_upload", { serverId, paths });
 }
 
+/** Copies an API-key account of this machine to a server (the key never reaches the UI); returns its alias. */
+export function copyAccountToServer(serverId: string, accountId: string): Promise<string> {
+  return callLocal("remote_copy_account", { serverId, accountId });
+}
+
 export function openRemoteProjectWindow(serverId: string, projectId: string, title?: string): Promise<void> {
   return callLocal("open_remote_project_window", { serverId, projectId, title: title ?? null });
 }

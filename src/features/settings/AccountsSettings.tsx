@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { ActionIcon, Badge, Button, Group, Loader, Menu, PasswordInput, SegmentedControl, Select, Stack, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { modals } from "@mantine/modals";
-import { IconChevronDown, IconKey, IconPencil, IconPlugConnected, IconPlus, IconRefresh, IconTrash, IconUserCircle } from "@tabler/icons-react";
+import { IconChevronDown, IconKey, IconPencil, IconPlugConnected, IconPlus, IconRefresh, IconServer, IconTrash, IconUserCircle } from "@tabler/icons-react";
+import { copyAccountToServer } from "../../api/remote";
+import { isRemoteWindow } from "../../api/tauri";
+import { useRemoteServers } from "../remote/useRemoteStatus";
 import { Controller, useForm } from "react-hook-form";
 import { modelLabel } from "../../api/sessions";
 import {
@@ -126,6 +129,7 @@ export function AccountsSettings() {
               </Menu.Dropdown>
             </Menu>
           )}
+          {a.kind === "apiKey" && <CopyToServer account={a} />}
           <Tooltip label={t("Edit")}>
             <ActionIcon variant="subtle" color="gray" onClick={() => setEditing({ kind: "edit", account: a })} aria-label={t("Edit")}>
               <IconPencil size={15} />
@@ -156,6 +160,42 @@ export function AccountsSettings() {
 }
 
 /** Live "connected / needs login" badge of a profile, checked with `claude auth status`. */
+/** Sends an API-key account of this Mac to a paired server (only in this Mac's own windows). */
+function CopyToServer({ account }: { account: ClaudeAccount }) {
+  const { servers } = useRemoteServers();
+  if (isRemoteWindow() || servers.length === 0) return null;
+
+  async function copy(serverId: string, name: string) {
+    try {
+      await copyAccountToServer(serverId, account.id);
+      notifySuccess(t("“{account}” copied to {server}", { account: account.alias, server: name }));
+    } catch (err) {
+      notifyError(err, t("Could not copy the account"));
+    }
+  }
+
+  return (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <Tooltip label={t("Copy to server")}>
+          <ActionIcon variant="subtle" color="gray" aria-label={t("Copy to server")}>
+            <IconServer size={15} />
+          </ActionIcon>
+        </Tooltip>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{t("Copy to server")}</Menu.Label>
+        {servers.map((s) => (
+          <Menu.Item key={s.id} disabled={s.status?.state !== "connected"} onClick={() => copy(s.id, s.name)}>
+            {s.name}
+            {s.status?.state !== "connected" ? ` · ${t("Disconnected")}` : ""}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
 function ProfileBadge({ account }: { account: ClaudeAccount }) {
   const [checking, setChecking] = useState(true);
   useEffect(() => {

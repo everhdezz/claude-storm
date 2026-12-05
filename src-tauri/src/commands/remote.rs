@@ -284,6 +284,39 @@ pub async fn remote_upload(hub: State<'_, RemoteHub>, server_id: String, paths: 
     Ok(out)
 }
 
+/// Copies an API-key account of this machine to a server: the key is read from this machine's
+/// keychain and stored in the server's, without passing through the UI. Subscription profiles
+/// are not copied (their refresh tokens rotate; log in on the server instead).
+#[tauri::command]
+pub async fn remote_copy_account(app: AppHandle, server_id: String, account_id: String) -> AppResult<String> {
+    let account = app
+        .state::<Store>()
+        .read(|d| d.accounts.iter().find(|a| a.id == account_id).cloned())
+        .ok_or_else(|| AppError::NotFound(format!("account {account_id}")))?;
+    if account.kind != crate::models::AccountKind::ApiKey {
+        return Err(AppError::msg(tr(
+            "Only API-key accounts can be copied. Log in to subscriptions from the server's window.",
+            "Solo se pueden copiar cuentas con API key. Las suscripciones se inician desde la ventana del servidor.",
+        )));
+    }
+    let secret = crate::accounts::read_secret(&account.id)?;
+    let hub = app.state::<RemoteHub>();
+    let existing = hub.call(&server_id, "get_settings", Value::Null).await.map_err(AppError::msg)?;
+    let hint = crate::accounts::hint(&secret);
+    let duplicate = existing
+        .get("accounts")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|a| a.get("kind").and_then(Value::as_str) == Some("apiKey") && a.get("tokenHint").and_then(Value::as_str) == Some(hint.as_str())));
+    if duplicate {
+        return Err(AppError::msg(tr("The server already has an account with this API key.", "El servidor ya tiene una cuenta con esta API key.")));
+    }
+    let input = serde_json::json!({
+        "input": { "alias": account.alias, "kind": "apiKey", "secret": secret, "defaultModel": account.default_model }
+    });
+    hub.call(&server_id, "create_account", input).await.map_err(AppError::msg)?;
+    Ok(account.alias)
+}
+
 /// Name, version and home folder the server reported (None while it never connected).
 #[tauri::command]
 pub fn remote_server_info(hub: State<RemoteHub>, server_id: String) -> Option<ServerInfo> {

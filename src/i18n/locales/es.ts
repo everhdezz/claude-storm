@@ -595,6 +595,9 @@ const es: Record<string, string> = {
   "This Mac": "Esta Mac",
   "Could not reach the server": "No se pudo llegar al servidor",
   "Servers": "Servidores",
+  "“{account}” copied to {server}": "“{account}” copiada a {server}",
+  "Could not copy the account": "No se pudo copiar la cuenta",
+  "Copy to server": "Copiar a servidor",
 };
 
 export default es;

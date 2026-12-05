@@ -63,7 +63,23 @@ export function errorMessage(err: unknown): string {
   return JSON.stringify(err);
 }
 
-/** Subscribes to a Tauri event and returns its unsubscribe function. */
+function windowLabel(): string | null {
+  try {
+    return getCurrentWindow().label;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subscribes to a Tauri event for this window and returns its unsubscribe function.
+ *
+ * The listener is bound to this window: a plain `listen()` targets "Any" and Tauri delivers every
+ * event to it, even those sent to other windows. That would let a remote server's events (its
+ * settings and accounts, its projects) reach this machine's windows, and the other way around.
+ */
 export function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-  return listen<T>(event, (e) => handler(e.payload));
+  const label = windowLabel();
+  if (!label) return listen<T>(event, (e) => handler(e.payload));
+  return listen<T>(event, (e) => handler(e.payload), { target: { kind: "WebviewWindow", label } });
 }

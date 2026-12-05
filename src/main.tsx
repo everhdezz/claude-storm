@@ -5,7 +5,6 @@ import { ModalsProvider } from "@mantine/modals";
 import { Notifications } from "@mantine/notifications";
 import { RouterProvider } from "react-router";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "@mantine/core/styles.layer.css";
 import "@mantine/notifications/styles.layer.css";
@@ -13,7 +12,7 @@ import "./styles.css";
 import { theme } from "./theme";
 import { openLinksInBrowser } from "./utils/externalLinks";
 import { detectLocale, setLocale, t, type LanguagePref } from "./i18n";
-import { isRemoteWindow, remoteWindowProjectId } from "./api/tauri";
+import { isRemoteWindow, remoteWindowProjectId, subscribe } from "./api/tauri";
 
 /** Points the hash router at the right screen based on the Tauri window label. */
 function syncInitialRoute(): void {
@@ -38,8 +37,8 @@ async function applyLanguage(): Promise<void> {
   if (win.label === "main") win.setTitle(t("Welcome to ClaudeStorm")).catch(() => undefined);
   // Remote windows hear the server's settings, not this machine's language.
   if (isRemoteWindow()) return;
-  listen<{ language?: LanguagePref }>("settings-changed", (e) => {
-    if ((e.payload?.language ?? "auto") !== pref) window.location.reload();
+  subscribe<{ language?: LanguagePref }>("settings-changed", (payload) => {
+    if ((payload?.language ?? "auto") !== pref) window.location.reload();
   }).catch(() => undefined);
 }
 

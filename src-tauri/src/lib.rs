@@ -223,6 +223,7 @@ pub fn run() {
             commands::remote::remote_call,
             commands::remote::remote_terminal_open,
             commands::remote::remote_upload,
+            commands::remote::remote_copy_account,
             commands::remote::remote_server_info,
             commands::remote::open_remote_project_window,
         ])
