@@ -1,8 +1,21 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, keymap, placeholder as placeholderExt, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { Compartment, EditorState, type Extension, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  drawSelection,
+  EditorView,
+  GutterMarker,
+  gutterLineClass,
+  keymap,
+  lineNumbers,
+  placeholder as placeholderExt,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { bracketMatching, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { oneDark } from "@codemirror/theme-one-dark";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
@@ -26,6 +39,12 @@ interface MarkdownInputProps {
   onShiftTab?: () => void;
   /** Return true when the paste was handled (files attached) so the text is not inserted. */
   onPaste?: (e: ClipboardEvent) => boolean;
+  /** Escape (editor variant only). */
+  onEscape?: () => void;
+  /** Cmd/Ctrl+Shift+F (inline variant only): open the focus editor. */
+  onExpand?: () => void;
+  /** "inline": the chat's prompt box. "editor": full-screen code editor look for focus mode. */
+  variant?: "inline" | "editor";
 }
 
 /** Markdown shown as it is written: headings, bold, italics, code and lists look the part while the text stays Markdown. */
@@ -93,6 +112,52 @@ const blockLines = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
+/** Line under the mouse in the focus editor (start of the line), or null. */
+const setHoverLine = StateEffect.define<number | null>();
+const hoverLineField = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setHoverLine)) return e.value;
+    return value !== null && tr.docChanged ? tr.state.doc.lineAt(tr.changes.mapPos(value)).from : value;
+  },
+});
+const hoverLineDeco = Decoration.line({ class: "cm-hoverLine" });
+const hoverGutterMarker = new (class extends GutterMarker {
+  elementClass = "cm-hoverLineGutter";
+})();
+
+/** Highlights the line under the mouse (text and number), instead of the cursor's line. */
+const hoverLine: Extension = [
+  hoverLineField,
+  EditorView.decorations.compute([hoverLineField], (state) => {
+    const at = state.field(hoverLineField);
+    return at === null ? Decoration.none : Decoration.set(hoverLineDeco.range(at));
+  }),
+  gutterLineClass.compute([hoverLineField], (state) => {
+    const at = state.field(hoverLineField);
+    return at === null ? RangeSet.empty : RangeSet.of(hoverGutterMarker.range(at));
+  }),
+  ViewPlugin.define((view) => {
+    const show = (at: number | null) => {
+      if (view.state.field(hoverLineField) !== at) view.dispatch({ effects: setHoverLine.of(at) });
+    };
+    const move = (e: MouseEvent) => {
+      const block = view.lineBlockAtHeight(e.clientY - view.documentTop);
+      const inside = e.clientY - view.documentTop <= block.bottom && block.from <= view.state.doc.length;
+      show(inside ? view.state.doc.lineAt(block.from).from : null);
+    };
+    const leave = () => show(null);
+    view.scrollDOM.addEventListener("mousemove", move);
+    view.scrollDOM.addEventListener("mouseleave", leave);
+    return {
+      destroy() {
+        view.scrollDOM.removeEventListener("mousemove", move);
+        view.scrollDOM.removeEventListener("mouseleave", leave);
+      },
+    };
+  }),
+];
+
 const theme = EditorView.theme(
   {
     "&": { background: "transparent", color: "var(--mantine-color-gray-2)", fontSize: "var(--mantine-font-size-sm)" },
@@ -109,12 +174,31 @@ const theme = EditorView.theme(
   { dark: true },
 );
 
+/** Full-screen focus mode: a plain code editor, monospaced with line numbers. */
+const editorTheme = EditorView.theme(
+  {
+    "&": { height: "100%", fontSize: "15px" },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": { fontFamily: "var(--mantine-font-family-monospace)", lineHeight: "1.65", overflow: "auto" },
+    ".cm-content": { padding: "24px 0 40vh", caretColor: "#e5e7eb" },
+    ".cm-gutters": { background: "#282c34", border: "none", color: "#4b5059", paddingLeft: "12px" },
+    ".cm-activeLine, .cm-activeLineGutter": { background: "transparent" },
+    ".cm-hoverLine": { background: "rgba(255, 255, 255, 0.035)" },
+    ".cm-gutterElement.cm-hoverLineGutter": { background: "rgba(255, 255, 255, 0.035)", color: "#9aa0aa" },
+    ".cm-line": { padding: "0 24px 0 12px" },
+    ".cm-placeholder": { color: "#4b5059" },
+    ".cm-md-code": { background: "rgba(0, 0, 0, 0.25)" },
+    ".cm-md-quote": { borderLeft: "3px solid #4b5059", paddingLeft: "8px" },
+  },
+  { dark: true },
+);
+
 /**
  * The prompt box: Enter adds a line (continuing lists and quotes), Cmd/Ctrl+Enter sends. The text is
  * plain Markdown, shown with its formatting while it is typed; that Markdown is what Claude gets.
  */
 export const MarkdownInput = forwardRef<MarkdownInputHandle, MarkdownInputProps>(function MarkdownInput(
-  { initial, placeholder, disabled = false, autoFocus, onChange, onSubmit, onShiftTab, onPaste },
+  { initial, placeholder, disabled = false, autoFocus, onChange, onSubmit, onShiftTab, onPaste, onEscape, onExpand, variant = "inline" },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -122,8 +206,8 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, MarkdownInputProps>
   const editable = useRef(new Compartment());
   const hint = useRef(new Compartment());
   // The editor is built once; callbacks are read through refs so they stay current.
-  const handlers = useRef({ onChange, onSubmit, onShiftTab, onPaste });
-  handlers.current = { onChange, onSubmit, onShiftTab, onPaste };
+  const handlers = useRef({ onChange, onSubmit, onShiftTab, onPaste, onEscape, onExpand });
+  handlers.current = { onChange, onSubmit, onShiftTab, onPaste, onEscape, onExpand };
 
   useImperativeHandle(ref, () => ({
     focus: () => view.current?.focus(),
@@ -136,19 +220,38 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, MarkdownInputProps>
   }));
 
   useEffect(() => {
+    const isEditor = variant === "editor";
     const extensions: Extension[] = [
       history(),
       keymap.of([
         { key: "Mod-Enter", preventDefault: true, run: () => (handlers.current.onSubmit(), true) },
         { key: "Shift-Tab", preventDefault: true, run: () => (handlers.current.onShiftTab?.(), true) },
+        {
+          key: "Escape",
+          run: () => {
+            if (!isEditor || !handlers.current.onEscape) return false;
+            handlers.current.onEscape();
+            return true;
+          },
+        },
+        {
+          key: "Mod-Shift-f",
+          preventDefault: true,
+          run: () => {
+            if (isEditor || !handlers.current.onExpand) return false;
+            handlers.current.onExpand();
+            return true;
+          },
+        },
         ...historyKeymap,
         ...defaultKeymap,
       ]),
       markdown({ base: markdownLanguage, codeLanguages: languages }),
-      syntaxHighlighting(markdownStyle),
+      ...(isEditor
+        ? [lineNumbers(), hoverLine, drawSelection(), bracketMatching(), oneDark, editorTheme]
+        : [syntaxHighlighting(markdownStyle), theme]),
       blockLines,
       EditorView.lineWrapping,
-      theme,
       editable.current.of([EditorView.editable.of(!disabled), EditorState.readOnly.of(disabled)]),
       hint.current.of(placeholderExt(placeholder)),
       EditorView.contentAttributes.of({ "aria-label": placeholder, spellcheck: "true" }),
@@ -181,5 +284,5 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, MarkdownInputProps>
     view.current?.dispatch({ effects: hint.current.reconfigure(placeholderExt(placeholder)) });
   }, [placeholder]);
 
-  return <div ref={host} className={classes.markdownInput} data-composer />;
+  return <div ref={host} className={variant === "editor" ? classes.focusEditor : classes.markdownInput} data-composer />;
 });

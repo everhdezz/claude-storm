@@ -879,6 +879,22 @@ pub fn working_dir(app_data: &std::path::Path, session: &Session, repo_id: &str,
     }
 }
 
+/// Folder relative paths of a session are resolved from: its workspace, or its first repo's folder.
+pub fn session_base_dir(app_data: &std::path::Path, session: &Session, project: &crate::models::Project) -> Option<PathBuf> {
+    session.workspace.clone().map(PathBuf::from).or_else(|| {
+        project.repos.iter().find(|r| session.repo_ids.first() == Some(&r.id)).map(|r| working_dir(app_data, session, &r.id, &r.path, &r.name))
+    })
+}
+
+/// Every folder a session works in (workspace and each repo's folder or worktree).
+pub fn session_dirs(app_data: &std::path::Path, session: &Session, project: &crate::models::Project) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = session.workspace.iter().map(PathBuf::from).collect();
+    for repo in project.repos.iter().filter(|r| session.repo_ids.contains(&r.id)) {
+        dirs.push(working_dir(app_data, session, &repo.id, &repo.path, &repo.name));
+    }
+    dirs
+}
+
 /// Scratch folder of a session created without repos.
 pub fn workspace_dir(app_data: &std::path::Path, project_id: &str, session_id: &str) -> PathBuf {
     app_data.join("workspaces").join(project_id).join(session_id)

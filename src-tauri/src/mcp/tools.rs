@@ -29,7 +29,10 @@ conventions and notes, and update it when the user asks you to document somethin
 When a message contains a wiki://<id> reference (often as a Markdown link), it points to a wiki page: \
 read it with wiki_read, passing the reference as path. \
 A session may start without repos: then your working folder is a scratch workspace. When you create or \
-clone a repo (in the workspace or wherever the user asks), call repo_attach so it joins the project.";
+clone a repo (in the workspace or wherever the user asks), call repo_attach so it joins the project. \
+When you make or find a file the user should see or take with them (an image, PDF, zip, document, export…), \
+hand it over with file_share: the user may be on another machine and cannot open paths on this one, but \
+shared files show up in the chat with View and Download buttons. Zip folders before sharing them.";
 
 const DEFAULT_WAIT: u64 = 15;
 const MAX_WAIT: u64 = 90;
@@ -97,6 +100,18 @@ pub fn definitions() -> Value {
                 "properties": {
                     "path": { "type": "string", "description": "Folder of the repo, absolute or relative to your working folder" },
                     "name": { "type": "string", "description": "Optional display name (defaults to the folder name)" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "file_share",
+            "description": "Hands a file to the user: it appears in the chat with View and Download buttons, also when the user works from another machine. Use it for every file you produce that the user should see or keep (images, PDFs, zips, documents). Files only (zip folders first), up to 100 MB. Relative paths are resolved from your working folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "The file, absolute, ~/… or relative to your working folder" },
+                    "name": { "type": "string", "description": "Optional file name to show (defaults to the file's own name)" }
                 },
                 "required": ["path"]
             }
@@ -231,6 +246,7 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, session_id: &str, name: &str, 
     match name {
         "worktree_info" => Ok(worktree_info(&store, &session, &project)),
         "repo_attach" => repo_attach(app, &store, &session, &project, args),
+        "file_share" => file_share(&store, &session, &project, args),
         "services_list" => Ok(services_list(app, &store, &session, &project)),
         "service_start" => start(app, &session, &project, args, false).await,
         "service_restart" => start(app, &session, &project, args, true).await,
@@ -494,17 +510,37 @@ fn worktree_info(store: &Store, session: &Session, project: &Project) -> String 
 }
 
 /// Adds a folder to the project (if new) and to the session's repos.
-fn repo_attach<R: Runtime>(app: &AppHandle<R>, store: &Store, session: &Session, project: &Project, args: &Value) -> AppResult<String> {
+/// The `path` argument as a full path: `~/…` from the home folder, relative ones from the session's
+/// working folder.
+fn resolve_path(store: &Store, session: &Session, project: &Project, args: &Value) -> AppResult<std::path::PathBuf> {
     let raw = args.get("path").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| AppError::msg("path is required"))?;
-    let mut path = std::path::PathBuf::from(raw);
-    if path.is_relative() {
-        let base = session.workspace.clone().map(std::path::PathBuf::from).or_else(|| {
-            project.repos.iter().find(|r| session.repo_ids.first() == Some(&r.id)).map(|r| working_dir(&store.dir(), session, &r.id, &r.path, &r.name))
-        });
-        let base = base.ok_or_else(|| AppError::msg("Use an absolute path: this session has no working folder yet."))?;
-        path = base.join(path);
+    if let Some(rest) = raw.strip_prefix("~/") {
+        let home = dirs::home_dir().ok_or_else(|| AppError::msg("No home folder"))?;
+        return Ok(home.join(rest));
     }
-    let path = path.to_string_lossy().to_string();
+    let path = std::path::PathBuf::from(raw);
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    let base = crate::sessions::manager::session_base_dir(&store.dir(), session, project).ok_or_else(|| AppError::msg("Use an absolute path: this session has no working folder yet."))?;
+    Ok(base.join(path))
+}
+
+/// Copies a file into the chat's attachments so the user can view and download it.
+fn file_share(store: &Store, session: &Session, project: &Project, args: &Value) -> AppResult<String> {
+    let path = resolve_path(store, session, project, args)?;
+    let name = args.get("name").and_then(Value::as_str);
+    let (name, size) = crate::commands::sessions::share_into_chat(store, &session.id, &path, name)?;
+    Ok(json!({
+        "name": name,
+        "size": size,
+        "note": "The user now sees this file in the chat with View and Download buttons; no need to repeat its path.",
+    })
+    .to_string())
+}
+
+fn repo_attach<R: Runtime>(app: &AppHandle<R>, store: &Store, session: &Session, project: &Project, args: &Value) -> AppResult<String> {
+    let path = resolve_path(store, session, project, args)?.to_string_lossy().to_string();
     let (mut repo, fresh) = crate::commands::repos::attach_paths(store, &project.id, &[path])?.remove(0);
     if let Some(name) = args.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty() && *n != repo.name) {
         let name = name.to_string();

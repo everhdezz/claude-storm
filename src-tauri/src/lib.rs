@@ -185,6 +185,7 @@ pub fn run() {
             commands::sessions::session_folders,
             commands::sessions::save_pasted_file,
             commands::sessions::attachment_bytes,
+            commands::sessions::save_download,
             commands::sessions::attachment_path_of,
             commands::sessions::session_send_now,
             commands::sessions::session_remove_pending,

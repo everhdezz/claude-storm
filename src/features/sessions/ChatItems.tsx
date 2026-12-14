@@ -4,6 +4,8 @@ import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconFile, IconLis
 import ReactMarkdown from "react-markdown";
 import { CopyablePre } from "./CopyablePre";
 import { AttachmentViewer } from "./AttachmentViewer";
+import { MarkdownImage, MarkdownLink, MarkdownSession, urlTransform } from "./MarkdownImage";
+import { SharedFiles, sharedFiles } from "./SharedFiles";
 import remarkGfm from "remark-gfm";
 import { modelLabel } from "../../api/sessions";
 import type { ChatItem } from "../../types";
@@ -97,26 +99,34 @@ export function ChatItems({ sessionId, items, streaming, working = false }: { se
   const turns = toTurns(items, working);
 
   return (
-    <div className={classes.thread}>
-      {turns.map((turn, i) => {
-        const last = i === turns.length - 1;
-        const liveStream = last && turn.live ? streaming : "";
-        return (
-          <Fragment key={turn.prompt?.index ?? `t${i}`}>
-            {turn.prompt && <PromptBubble sessionId={sessionId} item={turn.prompt.item as Extract<ChatItem, { kind: "prompt" }>} />}
-            {turn.activity.length > 0 && (
-              <Activity entries={turn.activity} results={results} live={turn.live} streaming={liveStream} />
-            )}
-            {turn.answer.map(({ item, index }) => (item.kind === "text" ? <Markdown key={index} text={item.text} /> : null))}
-            {/* Before the first tool call a reply streams as plain text, as in any chat. */}
-            {turn.activity.length === 0 && liveStream && <Markdown text={liveStream} />}
-            {turn.trailer.map(({ item, index }) => renderTrailer(item, index))}
-            {!turn.live && <TurnTotal turn={turn} />}
-          </Fragment>
-        );
-      })}
-      {!working && streaming && <Markdown text={streaming} />}
-    </div>
+    <MarkdownSession.Provider value={sessionId}>
+      <div className={classes.thread}>
+        {turns.map((turn, i) => {
+          const last = i === turns.length - 1;
+          const liveStream = last && turn.live ? streaming : "";
+          // Files Claude handed over stay in sight, even while the steps are collapsed.
+          const shared = sharedFiles(
+            turn.activity.flatMap((e) => (e.item.kind === "toolUse" ? [e.item] : [])),
+            results,
+          );
+          return (
+            <Fragment key={turn.prompt?.index ?? `t${i}`}>
+              {turn.prompt && <PromptBubble sessionId={sessionId} item={turn.prompt.item as Extract<ChatItem, { kind: "prompt" }>} />}
+              {turn.activity.length > 0 && (
+                <Activity entries={turn.activity} results={results} live={turn.live} streaming={liveStream} />
+              )}
+              {turn.answer.map(({ item, index }) => (item.kind === "text" ? <Markdown key={index} text={item.text} /> : null))}
+              {/* Before the first tool call a reply streams as plain text, as in any chat. */}
+              {turn.activity.length === 0 && liveStream && <Markdown text={liveStream} />}
+              {shared.length > 0 && <SharedFiles sessionId={sessionId} files={shared} />}
+              {turn.trailer.map(({ item, index }) => renderTrailer(item, index))}
+              {!turn.live && <TurnTotal turn={turn} />}
+            </Fragment>
+          );
+        })}
+        {!working && streaming && <Markdown text={streaming} />}
+      </div>
+    </MarkdownSession.Provider>
   );
 }
 
@@ -289,13 +299,13 @@ function PromptBubble({ sessionId, item }: { sessionId: string; item: Extract<Ch
   );
 }
 
-const MARKDOWN_COMPONENTS = { pre: CopyablePre };
+const MARKDOWN_COMPONENTS = { pre: CopyablePre, img: MarkdownImage, a: MarkdownLink };
 
 /** Assistant text rendered as GitHub-flavored Markdown; code blocks get a copy button. */
 function Markdown({ text, muted = false }: { text: string; muted?: boolean }) {
   return (
     <div className={`${classes.markdown} ${muted ? classes.markdownMuted : ""} selectable`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS} urlTransform={urlTransform}>
         {text}
       </ReactMarkdown>
     </div>

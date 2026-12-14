@@ -145,17 +145,47 @@ export function sessionAnswerApproval(sessionId: string, approvalId: string, dec
 }
 
 /** An attachment: a file picked in the composer (`path`) or one already sent in a chat (`sessionId` + `name`). */
-export type AttachmentRef = { path: string } | { sessionId: string; name: string };
+/**
+ * A file to view or download: a path (with the chat it was mentioned in, whose attachments hold a
+ * copy when the path itself cannot be read, as on a remote server), or a name in a chat's attachments.
+ */
+export type AttachmentRef = { path: string; sessionId?: string | null } | { sessionId: string; name: string };
 
 function attachmentArgs(ref: AttachmentRef) {
-  return "path" in ref ? { path: ref.path, sessionId: null, name: null } : { path: null, sessionId: ref.sessionId, name: ref.name };
+  // With a path, the chat resolves relative paths (from its working folder) and, on a remote server,
+  // lets it read files inside that chat's folders.
+  return "path" in ref ? { path: ref.path, sessionId: ref.sessionId ?? null, name: null } : { path: null, sessionId: ref.sessionId, name: ref.name };
 }
 
-/** Raw bytes of an attachment, for the viewer. */
-export async function attachmentBytes(ref: AttachmentRef): Promise<ArrayBuffer> {
-  if (currentServerId()) return fromBase64(await call<string>("attachment_bytes", attachmentArgs(ref)));
+/** Raw bytes of an attachment, for the viewer or (`download`, which allows larger files) to save a copy. */
+export async function attachmentBytes(ref: AttachmentRef, download = false): Promise<ArrayBuffer> {
+  if (!("path" in ref) || !ref.sessionId) return readAttachment(ref, download);
+  const { path, sessionId } = ref;
   try {
-    return await invoke<ArrayBuffer>("attachment_bytes", attachmentArgs(ref));
+    return await readAttachment(ref, download);
+  } catch (err) {
+    const name = path.split(/[\\/]/).pop();
+    if (!name) throw err;
+    return readAttachment({ sessionId, name }, download).catch(() => {
+      throw err;
+    });
+  }
+}
+
+async function readAttachment(ref: AttachmentRef, download: boolean): Promise<ArrayBuffer> {
+  const args = { ...attachmentArgs(ref), download };
+  if (currentServerId()) return fromBase64(await call<string>("attachment_bytes", args));
+  try {
+    return await invoke<ArrayBuffer>("attachment_bytes", args);
+  } catch (err) {
+    throw new Error(errorMessage(err));
+  }
+}
+
+/** Writes a downloaded file on this machine (never on the server), at a path from the save dialog. */
+export async function saveDownload(path: string, bytes: ArrayBuffer): Promise<void> {
+  try {
+    await invoke("save_download", new Uint8Array(bytes), { headers: { "x-path": encodeURIComponent(path) } });
   } catch (err) {
     throw new Error(errorMessage(err));
   }

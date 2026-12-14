@@ -1,12 +1,13 @@
 import { FILES_ARE_LOCAL } from "../../utils/machine";
 import { useEffect, useState } from "react";
 import { Button, Center, Group, Loader, Modal, Stack, Text } from "@mantine/core";
-import { IconFileOff, IconFolderOpen } from "@tabler/icons-react";
+import { IconDownload, IconFileOff, IconFolderOpen } from "@tabler/icons-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { attachmentBytes, attachmentPath, type AttachmentRef } from "../../api/sessions";
 import { notifyError } from "../../hooks/notify";
 import { t } from "../../i18n";
 import { CopyablePre } from "./CopyablePre";
+import { downloadAttachment } from "./download";
 import classes from "./sessions.module.css";
 
 const IMAGE: Record<string, string> = {
@@ -21,6 +22,9 @@ const IMAGE: Record<string, string> = {
   tif: "image/tiff",
   tiff: "image/tiff",
 };
+
+/** Files that are never text nor previewable: not read at all, just offered for download. */
+const BINARY = /\.(zip|gz|tgz|bz2|xz|7z|rar|tar|dmg|pkg|iso|exe|msi|apk|ipa|app|jar|docx?|xlsx?|pptx?|odt|ods|key|numbers|pages|mp3|wav|m4a|flac|ogg|mp4|mov|m4v|avi|mkv|webm|psd|ai|sketch|fig|ttf|otf|woff2?|sqlite|db|bin|so|dylib|wasm)$/i;
 
 /** Largest text shown; longer files are cut. */
 const MAX_TEXT = 400_000;
@@ -45,6 +49,10 @@ export function AttachmentViewer({ attachment, onClose }: { attachment: Attachme
     if (!attachment) return;
     let url: string | null = null;
     let cancelled = false;
+    if (BINARY.test(name)) {
+      setPreview({ kind: "none", reason: t("This type of file cannot be previewed.") });
+      return;
+    }
     setPreview({ kind: "loading" });
     const ext = name.split(".").pop()?.toLowerCase() ?? "";
     attachmentBytes(attachment)
@@ -87,6 +95,8 @@ export function AttachmentViewer({ attachment, onClose }: { attachment: Attachme
       onClose={onClose}
       size="80%"
       centered
+      // Above the focus editor (z-index 300), where attachments can be opened too.
+      zIndex={400}
       title={
         <Text fw={600} truncate maw="60vw">
           {name}
@@ -123,13 +133,22 @@ export function AttachmentViewer({ attachment, onClose }: { attachment: Attachme
             </Stack>
           )}
         </div>
-        {FILES_ARE_LOCAL && (
-          <Group justify="flex-end">
+        <Group justify="flex-end" gap="xs">
+          {FILES_ARE_LOCAL && (
             <Button size="xs" variant="default" leftSection={<IconFolderOpen size={14} />} onClick={reveal}>
               {t("Show in Finder")}
             </Button>
-          </Group>
-        )}
+          )}
+          <Button
+            size="xs"
+            // The only way to open what cannot be previewed: make it stand out.
+            variant={preview.kind === "none" ? "filled" : "default"}
+            leftSection={<IconDownload size={14} />}
+            onClick={() => attachment && void downloadAttachment(attachment, name)}
+          >
+            {t("Download")}
+          </Button>
+        </Group>
       </Stack>
     </Modal>
   );

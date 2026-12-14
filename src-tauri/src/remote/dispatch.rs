@@ -213,8 +213,8 @@ pub async fn call(app: &AppHandle, ctx: &ConnCtx, cmd: &str, args: Value) -> Res
         }
         // Binary payloads travel as base64.
         "attachment_bytes" => {
-            let x = args!(a; path: Option<String>, session_id: Option<String>, name: Option<String>);
-            let bytes = c::sessions::attachment_bytes_confined(&st(), x.path, x.session_id, x.name).map_err(|e| e.to_string())?;
+            let x = args!(a; path: Option<String>, session_id: Option<String>, name: Option<String>, download: Option<bool>);
+            let bytes = c::sessions::attachment_bytes_confined(&st(), x.path, x.session_id, x.name, x.download.unwrap_or(false)).map_err(|e| e.to_string())?;
             v(base64::engine::general_purpose::STANDARD.encode(bytes))
         }
         "save_pasted_file" => {

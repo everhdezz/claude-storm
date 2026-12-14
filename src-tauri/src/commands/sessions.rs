@@ -458,12 +458,26 @@ pub fn save_pasted_bytes(store: &Store, raw_name: &str, bytes: &[u8]) -> AppResu
 
 /// Largest attachment the viewer loads.
 const MAX_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
+/// Largest file that can be downloaded or shared into a chat. Remote clients get it whole as base64
+/// (a third bigger), which must fit in one `remote::MAX_MESSAGE_BYTES` message.
+pub const MAX_DOWNLOAD_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Where an attachment lives: a file picked in the composer (`path`), or one already sent, copied
 /// into the chat's folder (`session_id` + `name`).
 fn attachment_path(store: &Store, path: Option<String>, session_id: Option<String>, name: Option<String>) -> AppResult<PathBuf> {
     if let Some(path) = path.filter(|p| !p.trim().is_empty()) {
-        return Ok(PathBuf::from(path));
+        // Paths Claude wrote in a reply: `~/…` from the home folder, relative ones from the chat's folder.
+        if let Some(rest) = path.strip_prefix("~/") {
+            return Ok(dirs::home_dir().ok_or_else(|| AppError::msg("No home folder"))?.join(rest));
+        }
+        let file = PathBuf::from(&path);
+        if file.is_relative() {
+            let session = store.session(session_id.as_deref().ok_or_else(|| AppError::msg("The file no longer exists."))?)?;
+            let project = store.project(&session.project_id)?;
+            let base = crate::sessions::manager::session_base_dir(&store.dir(), &session, &project).ok_or_else(|| AppError::msg("The file no longer exists."))?;
+            return Ok(base.join(file));
+        }
+        return Ok(file);
     }
     let (Some(session_id), Some(name)) = (session_id, name) else {
         return Err(AppError::msg("Missing attachment"));
@@ -484,32 +498,93 @@ pub fn attachment_path_of(store: State<Store>, path: Option<String>, session_id:
 
 /// Raw bytes of an attachment, for the viewer.
 #[tauri::command]
-pub fn attachment_bytes(store: State<Store>, path: Option<String>, session_id: Option<String>, name: Option<String>) -> AppResult<tauri::ipc::Response> {
+pub fn attachment_bytes(
+    store: State<Store>,
+    path: Option<String>,
+    session_id: Option<String>,
+    name: Option<String>,
+    download: Option<bool>,
+) -> AppResult<tauri::ipc::Response> {
     let file = attachment_path(&store, path, session_id, name)?;
-    Ok(tauri::ipc::Response::new(read_attachment(&file)?))
+    Ok(tauri::ipc::Response::new(read_attachment(&file, download.unwrap_or(false))?))
 }
 
 /// Same as `attachment_bytes` for a remote client: a free `path` must be inside this app's own
-/// folder (pasted or uploaded files, chat attachments), never anywhere on the disk.
-pub fn attachment_bytes_confined(store: &Store, path: Option<String>, session_id: Option<String>, name: Option<String>) -> AppResult<Vec<u8>> {
-    let file = attachment_path(store, path, session_id, name)?;
-    let root = store.dir().canonicalize()?;
+/// folder (pasted or uploaded files, chat attachments) or one of the chat's working folders, never
+/// anywhere else on the disk.
+pub fn attachment_bytes_confined(store: &Store, path: Option<String>, session_id: Option<String>, name: Option<String>, download: bool) -> AppResult<Vec<u8>> {
+    let file = attachment_path(store, path, session_id.clone(), name)?;
+    let mut roots = vec![store.dir()];
+    if let Some(session) = session_id.and_then(|id| store.session(&id).ok()) {
+        if let Ok(project) = store.project(&session.project_id) {
+            roots.extend(crate::sessions::manager::session_dirs(&store.dir(), &session, &project));
+        }
+    }
     let real = file.canonicalize().map_err(|_| AppError::msg("The file no longer exists."))?;
-    if !real.starts_with(&root) {
+    if !roots.iter().filter_map(|r| r.canonicalize().ok()).any(|root| real.starts_with(root)) {
         return Err(AppError::msg("This file cannot be read remotely."));
     }
-    read_attachment(&real)
+    read_attachment(&real, download)
 }
 
-fn read_attachment(file: &std::path::Path) -> AppResult<Vec<u8>> {
+/// Reads a file to preview it, or (`download`) to save a copy, which allows larger files.
+fn read_attachment(file: &std::path::Path, download: bool) -> AppResult<Vec<u8>> {
     let meta = std::fs::metadata(&file).map_err(|_| AppError::msg("The file no longer exists."))?;
     if !meta.is_file() {
         return Err(AppError::msg("It is not a file."));
     }
-    if meta.len() > MAX_PREVIEW_BYTES {
+    if download && meta.len() > MAX_DOWNLOAD_BYTES {
+        return Err(AppError::msg("The file is too large to download (100 MB max)."));
+    }
+    if !download && meta.len() > MAX_PREVIEW_BYTES {
         return Err(AppError::msg("The file is too large to preview."));
     }
     Ok(std::fs::read(file)?)
+}
+
+/// Saves a downloaded file on this machine, at the path the user picked in the save dialog. Never
+/// reachable from remote clients (it is not in `remote::dispatch`).
+#[tauri::command]
+pub fn save_download(request: tauri::ipc::Request) -> AppResult<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::msg("Expected the file's raw bytes"));
+    };
+    let path = request.headers().get("x-path").and_then(|v| v.to_str().ok()).map(percent_decode).unwrap_or_default();
+    if path.trim().is_empty() || !std::path::Path::new(&path).is_absolute() {
+        return Err(AppError::msg("Missing destination"));
+    }
+    Ok(std::fs::write(&path, bytes)?)
+}
+
+/// Copies a file Claude made into the chat's attachments, where the user (also from another
+/// machine) can view and download it. Returns the name it got there and its size.
+pub fn share_into_chat(store: &Store, session_id: &str, file: &std::path::Path, name: Option<&str>) -> AppResult<(String, u64)> {
+    let meta = std::fs::metadata(file).map_err(|_| AppError::msg(format!("{} does not exist.", file.display())))?;
+    if !meta.is_file() {
+        return Err(AppError::msg("Only files can be shared; zip a folder first."));
+    }
+    if meta.len() > MAX_DOWNLOAD_BYTES {
+        return Err(AppError::msg("The file is larger than 100 MB."));
+    }
+    let wanted = pasted_file_name(name.filter(|n| !n.trim().is_empty()).unwrap_or(&file.to_string_lossy()));
+    let dir = crate::sessions::manager::attachments_dir(&store.dir(), session_id);
+    std::fs::create_dir_all(&dir)?;
+    let (stem, ext) = match wanted.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), format!(".{ext}")),
+        _ => (wanted.clone(), String::new()),
+    };
+    let mut target = wanted.clone();
+    let mut n = 2;
+    while dir.join(&target).exists() {
+        // The same file shared again keeps its name.
+        if std::fs::canonicalize(dir.join(&target)).ok() == std::fs::canonicalize(file).ok() {
+            return Ok((target, meta.len()));
+        }
+        target = format!("{stem}-{n}{ext}");
+        n += 1;
+    }
+    std::fs::copy(file, dir.join(&target))?;
+    Ok((target, meta.len()))
 }
 
 /// Keeps only the file name part, without separators, so it cannot escape the target folder.
@@ -650,5 +725,26 @@ mod paste_tests {
         assert_eq!(pasted_file_name(".."), "pegado");
         assert_eq!(percent_decode("%C3%B1and%C3%BA"), "ñandú");
         assert_eq!(percent_decode("a%2"), "a%2");
+    }
+
+    #[test]
+    fn shares_files_into_the_chat_attachments() {
+        let root = std::env::temp_dir().join(format!("cs-share-{}", crate::models::new_id()));
+        let store = Store::load(root.join("data")).unwrap();
+        let file = root.join("out").join("map.png");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"png").unwrap();
+
+        let (name, size) = share_into_chat(&store, "s1", &file, None).unwrap();
+        assert_eq!((name.as_str(), size), ("map.png", 3));
+        let dir = crate::sessions::manager::attachments_dir(&store.dir(), "s1");
+        assert_eq!(std::fs::read(dir.join("map.png")).unwrap(), b"png");
+
+        // Another file with the same name gets a suffix; folders and missing files are refused.
+        std::fs::write(root.join("map.png"), b"other").unwrap();
+        assert_eq!(share_into_chat(&store, "s1", &root.join("map.png"), None).unwrap().0, "map-2.png");
+        assert!(share_into_chat(&store, "s1", &root.join("out"), None).is_err());
+        assert!(share_into_chat(&store, "s1", &root.join("nope.txt"), None).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

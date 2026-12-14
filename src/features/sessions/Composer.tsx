@@ -1,17 +1,16 @@
 import { isRemoteWindow } from "../../api/tauri";
 import { uploadToServer } from "../../api/remote";
 import { useEffect, useRef, useState } from "react";
-import { ActionIcon, CloseButton, Group, Loader, Menu, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Group, Menu, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import {
   IconArrowUp,
+  IconArrowsMaximize,
   IconCheck,
   IconChevronDown,
   IconCpu,
-  IconFile,
   IconFileUpload,
   IconLock,
   IconPaperclip,
-  IconPhoto,
   IconPlayerStopFilled,
   IconPlayerTrackNextFilled,
 } from "@tabler/icons-react";
@@ -27,6 +26,8 @@ import { useFileDrop } from "./useFileDrop";
 import { loadDraft, saveDraft } from "./drafts";
 import { MarkdownInput, type MarkdownInputHandle } from "./MarkdownInput";
 import { AttachmentViewer } from "./AttachmentViewer";
+import { AttachmentChips } from "./AttachmentChips";
+import { FocusEditor } from "./FocusEditor";
 import { t } from "../../i18n";
 
 interface ComposerProps {
@@ -56,6 +57,8 @@ interface ComposerProps {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 /** Shortcut that sends, as shown to the user. */
 export const SEND_SHORTCUT = isMac ? "⌘+Enter" : "Ctrl+Enter";
+/** Shortcut that opens the focus editor, as shown to the user. */
+const FOCUS_SHORTCUT = isMac ? "⌘+Shift+F" : "Ctrl+Shift+F";
 
 /**
  * Prompt box with the chat's account, model and permission mode. Enter starts a new line and
@@ -88,6 +91,8 @@ export function Composer({
   const dragging = useFileDrop(!blocked, addLocalFiles);
   const [pasting, setPasting] = useState(0);
   const [viewing, setViewing] = useState<string | null>(null);
+  /** Focus mode: "closing" while its overlay animates away. */
+  const [focus, setFocus] = useState<"closed" | "open" | "closing">("closed");
 
   useEffect(() => {
     if (injected) editor.current?.setText(injected.text);
@@ -170,6 +175,23 @@ export function Composer({
     }
   }
 
+  function removeAttachment(path: string) {
+    setAttachments((prev) => prev.filter((p) => p !== path));
+  }
+
+  /** Back from focus mode: the inline box takes the text written there. */
+  function minimize() {
+    editor.current?.setText(text);
+    setFocus((f) => (f === "open" ? "closing" : f));
+  }
+
+  /** Sending from focus mode closes it right away; if the send fails the text stays in the composer. */
+  function sendFromFocus() {
+    if ((!text.trim() && attachments.length === 0) || blocked || pasting > 0 || sending) return;
+    minimize();
+    void submit();
+  }
+
   return (
     <form
       onSubmit={(e) => {
@@ -178,6 +200,19 @@ export function Composer({
       }}
     >
       <div className={classes.composer} data-dragging={dragging || undefined}>
+        <Tooltip label={`${t("Focus mode")} (${FOCUS_SHORTCUT})`} openDelay={300}>
+          <ActionIcon
+            className={classes.focusToggle}
+            variant="subtle"
+            color="gray"
+            size="sm"
+            onClick={() => setFocus("open")}
+            disabled={blocked}
+            aria-label={t("Focus mode")}
+          >
+            <IconArrowsMaximize size={14} />
+          </ActionIcon>
+        </Tooltip>
         {dragging && (
           <div className={classes.dropOverlay}>
             <IconFileUpload size={22} />
@@ -186,27 +221,7 @@ export function Composer({
         )}
         {(attachments.length > 0 || pasting > 0) && (
           <Group gap={6} mb={6}>
-            {attachments.map((path) => (
-              <div key={path} className={classes.attachment} title={path}>
-                <UnstyledButton
-                  onClick={() => setViewing(path)}
-                  aria-label={t("View attachment")}
-                  style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}
-                >
-                  {/\.(png|jpe?g|gif|webp|heic|tiff?)$/i.test(path) ? <IconPhoto size={13} /> : <IconFile size={13} />}
-                  <Text size="xs" truncate maw={180} td="underline" style={{ textUnderlineOffset: 2, textDecorationColor: "var(--mantine-color-dark-3)" }}>
-                    {path.split(/[\\/]/).pop()}
-                  </Text>
-                </UnstyledButton>
-                <CloseButton size="xs" onClick={() => setAttachments((prev) => prev.filter((p) => p !== path))} aria-label={t("Remove attachment")} />
-              </div>
-            ))}
-            {pasting > 0 && (
-              <div className={classes.attachment}>
-                <Loader size={10} />
-                <Text size="xs">{t("Pasting…")}</Text>
-              </div>
-            )}
+            <AttachmentChips attachments={attachments} pasting={pasting} onView={setViewing} onRemove={removeAttachment} />
           </Group>
         )}
         <MarkdownInput
@@ -219,6 +234,7 @@ export function Composer({
           onSubmit={() => void submit()}
           onShiftTab={() => onPermissionModeChange(nextPermissionMode(permissionMode))}
           onPaste={onPaste}
+          onExpand={() => setFocus("open")}
         />
         <Group justify="space-between" gap="xs" wrap="nowrap">
           <Group gap="sm" wrap="nowrap" miw={0}>
@@ -254,6 +270,26 @@ export function Composer({
           </Group>
         </Group>
       </div>
+      {focus !== "closed" && (
+        <FocusEditor
+          initial={text}
+          placeholder={placeholder}
+          disabled={blocked}
+          busy={busy}
+          sending={sending}
+          closing={focus === "closing"}
+          attachments={attachments}
+          pasting={pasting}
+          onViewAttachment={setViewing}
+          onRemoveAttachment={removeAttachment}
+          onChange={setText}
+          onSend={sendFromFocus}
+          onMinimize={minimize}
+          onClosed={() => setFocus("closed")}
+          onShiftTab={() => onPermissionModeChange(nextPermissionMode(permissionMode))}
+          onPaste={onPaste}
+        />
+      )}
       <AttachmentViewer attachment={viewing ? { path: viewing } : null} onClose={() => setViewing(null)} />
       <Group gap={4} mt={6} px={4} wrap="nowrap">
         <ModelPicker

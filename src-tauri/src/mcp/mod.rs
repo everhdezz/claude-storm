@@ -341,7 +341,7 @@ mod tests {
         let (status, reply) = post(&url, json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
         assert_eq!((status, reply), (202, None));
         let (_, reply) = post(&url, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
-        assert_eq!(reply.unwrap()["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(reply.unwrap()["result"]["tools"].as_array().unwrap().len(), 17);
 
         let wrong = url.rsplit_once('/').unwrap().0.to_string() + "/nope";
         assert_eq!(post(&wrong, json!({"jsonrpc":"2.0","id":3,"method":"ping"})).await.0, 404);
@@ -387,6 +387,15 @@ mod tests {
         let again = text(post(&url, call("repo_attach", json!({"path":created.to_string_lossy()}))).await.1);
         assert!(again.contains("\"addedToProject\": false"), "{again}");
         assert_eq!(store.project("p").unwrap().repos.len(), 2);
+
+        // file_share: a relative path from the working folder lands in the chat's attachments.
+        std::fs::write(root.join("repo").join("report.pdf"), b"%PDF").unwrap();
+        let shared: Value = serde_json::from_str(&text(post(&url, call("file_share", json!({"path":"report.pdf"}))).await.1)).unwrap();
+        assert_eq!((shared["name"].as_str(), shared["size"].as_u64()), (Some("report.pdf"), Some(4)));
+        let copy = crate::sessions::manager::attachments_dir(&store.dir(), &session_id).join("report.pdf");
+        assert_eq!(std::fs::read(copy).unwrap(), b"%PDF");
+        let (_, reply) = post(&url, call("file_share", json!({"path":"missing.zip"}))).await;
+        assert_eq!(reply.unwrap()["result"]["isError"], true);
 
         app.handle().state::<ProcessManager>().kill_all_blocking();
         let _ = std::fs::remove_dir_all(root);
