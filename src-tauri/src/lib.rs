@@ -46,6 +46,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(search::FileLists::default()))
         .manage(LoginManager::default())
         .manage(mcp::McpState::default())
+        .manage(mcp::control::ControlMcp::default())
         .manage(remote::server::Gateway::default())
         .manage(remote::client::RemoteHub::default())
         .setup(|app| {
@@ -56,6 +57,7 @@ pub fn run() {
             app.state::<UsageService>().load_from(&dir);
             app.manage(Store::load(dir)?);
             mcp::start(app.handle().clone());
+            mcp::control::apply(app.handle());
             remote::server::apply(app.handle());
             app.state::<remote::client::RemoteHub>().start_all(app.handle());
             if server_mode(app.handle()) {
@@ -96,9 +98,11 @@ pub fn run() {
             if let WindowEvent::Destroyed = event {
                 let remote = window.label().starts_with(remote::REMOTE_LABEL_PREFIX);
                 if let Some(project_id) = project_id_from_label(window.label()) {
-                    // In server mode the work keeps going for the remote clients (and for when
-                    // the window is opened again); otherwise closing the window ends it.
-                    if !server_mode(window.app_handle()) {
+                    // In server mode (or with the control MCP on) the work keeps going for the remote
+                    // clients and for when the window is opened again; otherwise closing the window ends it.
+                    // Queued plans that are already running also finish.
+                    let store = window.app_handle().state::<Store>();
+                    if !keeps_running(window.app_handle()) && !sessions::plans::has_running(&store, project_id) {
                         window.app_handle().state::<ProcessManager>().stop_project(project_id);
                         window.app_handle().state::<TerminalManager>().close_project(project_id);
                         window.app_handle().state::<SessionManager>().stop_project(window.app_handle(), project_id);
@@ -199,6 +203,13 @@ pub fn run() {
             commands::wiki::wiki_move,
             commands::wiki::wiki_delete,
             commands::sessions::session_commit,
+            commands::plans::list_plans,
+            commands::plans::plan_text,
+            commands::plans::update_plan,
+            commands::plans::reorder_plans,
+            commands::plans::plan_action,
+            commands::plans::set_queue_paused,
+            commands::plans::set_project_queue,
             commands::sessions::session_merge,
             commands::sessions::session_remove_worktrees,
             commands::settings::get_settings,
@@ -216,6 +227,9 @@ pub fn run() {
             commands::remote::server_pairing_code,
             commands::remote::server_revoke_client,
             commands::remote::server_launch_at_login,
+            commands::remote::control_mcp_get,
+            commands::remote::control_mcp_set,
+            commands::remote::control_mcp_new_token,
             commands::remote::remote_servers,
             commands::remote::remote_server_add,
             commands::remote::remote_server_update,
@@ -234,7 +248,7 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::ExitRequested { code: None, api, .. } = &event {
             // A server keeps running with no window (Cmd+Q still quits: it sends a code).
-            if !no_windows_left(handle) || server_mode(handle) {
+            if !no_windows_left(handle) || keeps_running(handle) {
                 api.prevent_exit();
             }
         }
@@ -255,6 +269,12 @@ pub fn run() {
 /// True while this machine is in server mode.
 fn server_mode<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     app.try_state::<Store>().is_some_and(|s| s.read(|d| d.server.enabled))
+}
+
+/// True while someone outside the local windows may be using the app: remote clients or an
+/// assistant connected to the control MCP.
+fn keeps_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    server_mode(app) || app.try_state::<Store>().is_some_and(|s| s.read(|d| d.control.enabled))
 }
 
 /// App data folder; debug builds accept `CLAUDE_STORM_DATA_DIR` to run a second instance

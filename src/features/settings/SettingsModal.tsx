@@ -43,7 +43,7 @@ export function SettingsModal({ section, onSection, onClose }: SettingsModalProp
           <Text size="xs" c="dimmed" mt="auto" px="xs">
             {isRemoteWindow()
               ? t("These are the settings of the remote server: its accounts, models and limits.")
-              : t("Accounts, models and limits are global to every project.")}
+              : t("Accounts, models and limits are global to every project; those of queued plans are only for this one.")}
           </Text>
         </nav>
         <div className={classes.content}>

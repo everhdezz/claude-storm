@@ -4,6 +4,9 @@
 //! on 127.0.0.1. Every session gets its own unguessable URL, which is how a call is tied to the
 //! session that made it; nothing outside this machine can reach it.
 
+mod chat_tools;
+pub mod control;
+mod control_tools;
 pub mod tools;
 
 use std::collections::HashMap;
@@ -90,7 +93,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 
 /// Handles one HTTP request and closes the connection.
 async fn serve<R: Runtime>(app: AppHandle<R>, mut stream: TcpStream) -> std::io::Result<()> {
-    let Some((method, path, body)) = read_request(&mut stream).await? else {
+    let Some(Request { method, path, body, .. }) = read_request(&mut stream).await? else {
         return respond(&mut stream, 400, None).await;
     };
     let token = path.strip_prefix("/mcp/").unwrap_or_default();
@@ -116,6 +119,15 @@ async fn serve<R: Runtime>(app: AppHandle<R>, mut stream: TcpStream) -> std::io:
 
 /// Dispatches a JSON-RPC message; notifications (no id) get no reply.
 async fn handle<R: Runtime>(app: &AppHandle<R>, session_id: &str, message: Value) -> Option<Value> {
+    rpc(message, SERVER_NAME, tools::INSTRUCTIONS, tools::definitions, |name, args| async move { tools::call(app, session_id, &name, &args).await }).await
+}
+
+/// The JSON-RPC side of an MCP server, given its name, instructions and tools.
+async fn rpc<F, Fut>(message: Value, server: &str, instructions: &str, definitions: fn() -> Value, call: F) -> Option<Value>
+where
+    F: FnOnce(String, Value) -> Fut,
+    Fut: std::future::Future<Output = crate::error::AppResult<String>>,
+{
     let id = message.get("id").cloned()?;
     let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -125,16 +137,16 @@ async fn handle<R: Runtime>(app: &AppHandle<R>, session_id: &str, message: Value
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": tools::INSTRUCTIONS,
+                "serverInfo": { "name": server, "version": env!("CARGO_PKG_VERSION") },
+                "instructions": instructions,
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools::definitions() }),
+        "tools/list" => json!({ "tools": definitions() }),
         "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+            let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let (text, is_error) = match tools::call(app, session_id, name, &args).await {
+            let (text, is_error) = match call(name, args).await {
                 Ok(text) => (text, false),
                 Err(err) => (err.to_string(), true),
             };
@@ -149,8 +161,15 @@ fn error_response(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+struct Request {
+    method: String,
+    path: String,
+    authorization: Option<String>,
+    body: Vec<u8>,
+}
+
 /// Reads request line, headers and a Content-Length body.
-async fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String, String, Vec<u8>)>> {
+async fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -170,11 +189,10 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String,
     let mut lines = head.lines();
     let mut first = lines.next().unwrap_or_default().split_whitespace();
     let (method, path) = (first.next().unwrap_or_default().to_string(), first.next().unwrap_or_default().to_string());
-    let length = lines
-        .filter_map(|l| l.split_once(':'))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-        .unwrap_or(0);
+    let headers: Vec<(&str, &str)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim(), v.trim())).collect();
+    let header = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| *v);
+    let length = header("content-length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    let authorization = header("authorization").map(str::to_string);
     if length > MAX_BODY {
         return Ok(None);
     }
@@ -187,7 +205,7 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String,
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(length);
-    Ok(Some((method, path, body)))
+    Ok(Some(Request { method, path, authorization, body }))
 }
 
 async fn respond(stream: &mut TcpStream, status: u16, body: Option<Value>) -> std::io::Result<()> {
@@ -195,6 +213,7 @@ async fn respond(stream: &mut TcpStream, status: u16, body: Option<Value>) -> st
         200 => "OK",
         202 => "Accepted",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         _ => "Method Not Allowed",
     };
@@ -209,7 +228,7 @@ async fn respond(stream: &mut TcpStream, status: u16, body: Option<Value>) -> st
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::models::*;
     use crate::process_manager::ProcessManager;
@@ -219,7 +238,7 @@ mod tests {
     use chrono::Utc;
 
     /// Mock app with a project (one repo serving `python3 -m http.server`) and a direct session.
-    fn app_with_session(root: &std::path::Path, port: u16) -> (tauri::App<tauri::test::MockRuntime>, String) {
+    pub(crate) fn app_with_session(root: &std::path::Path, port: u16) -> (tauri::App<tauri::test::MockRuntime>, String) {
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         crate::git::run_git(&repo, &["init", "-q"]).unwrap();
@@ -259,6 +278,9 @@ mod tests {
                     color: None,
                     layout: Vec::new(),
                     ui_state: None,
+                    max_parallel: 2,
+                    queue_paused: false,
+                    worktree_policy: Default::default(),
                 });
                 d.accounts.push(ClaudeAccount {
                     id: "acc".into(),
@@ -300,6 +322,9 @@ mod tests {
         input_tokens: 0,
         output_tokens: 0,
         background_tasks: Vec::new(),
+        implement_next: false,
+        plan_id: None,
+        fork_from: None,
                 });
                 Ok(())
             })
@@ -341,7 +366,7 @@ mod tests {
         let (status, reply) = post(&url, json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
         assert_eq!((status, reply), (202, None));
         let (_, reply) = post(&url, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
-        assert_eq!(reply.unwrap()["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(reply.unwrap()["result"]["tools"].as_array().unwrap().len(), 22);
 
         let wrong = url.rsplit_once('/').unwrap().0.to_string() + "/nope";
         assert_eq!(post(&wrong, json!({"jsonrpc":"2.0","id":3,"method":"ping"})).await.0, 404);
@@ -399,6 +424,188 @@ mod tests {
 
         app.handle().state::<ProcessManager>().kill_all_blocking();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Messages between chats, on targets that do not start Claude: busy, stopped, archived or foreign.
+    #[tokio::test]
+    async fn chats_of_a_project_exchange_messages() {
+        let root = std::env::temp_dir().join(format!("claude-storm-chats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (app, me) = app_with_session(&root, 49_300);
+        let store = app.handle().state::<Store>();
+        store
+            .write(|d| {
+                let base = d.sessions[0].clone();
+                let mut add = |id: &str, project: &str, status, archived| {
+                    d.sessions.push(Session { id: id.into(), title: format!("Chat {id}"), project_id: project.into(), status, archived, ..base.clone() })
+                };
+                add("busy", "p", SessionStatus::Working, false);
+                add("stopped", "p", SessionStatus::Interrupted, false);
+                add("old", "p", SessionStatus::Idle, true);
+                add("foreign", "other", SessionStatus::Idle, false);
+                Ok(())
+            })
+            .unwrap();
+        let url = url_for(&app, &me).await;
+        let call = |name: &str, args: Value| {
+            let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+            let url = url.clone();
+            async move {
+                let result = post(&url, body).await.1.unwrap()["result"].clone();
+                (result["isError"].as_bool().unwrap(), result["content"][0]["text"].as_str().unwrap().to_string())
+            }
+        };
+        let (_, list) = call("chats_list", json!({})).await;
+        assert!(list.contains("Chat busy") && list.contains("Chat stopped") && !list.contains("Chat old") && !list.contains("Chat foreign"), "{list}");
+        for id in ["old", "foreign", me.as_str()] {
+            assert!(call("chat_read", json!({"chat":id})).await.0, "read {id}");
+            assert!(call("chat_send", json!({"chat":id,"message":"hi"})).await.0, "send {id}");
+        }
+        assert!(!call("chat_read", json!({"chat":"busy"})).await.0);
+
+        assert!(call("chat_send", json!({"chat":"stopped","message":"hi"})).await.1.starts_with("Held"));
+        assert_eq!(store.session("stopped").unwrap().status, SessionStatus::Interrupted);
+
+        for _ in 0..6 {
+            assert!(call("chat_send", json!({"chat":"busy","message":"The API changed"})).await.1.starts_with("Queued"));
+        }
+        for _ in 0..2 {
+            assert!(call("chat_send", json!({"chat":"busy","message":"again"})).await.0);
+        }
+        let pending = store.session("busy").unwrap().pending;
+        assert_eq!(pending.len(), 6);
+        assert_eq!(pending[0].from.as_ref().unwrap().session_id, me);
+        assert!(pending[0].text == "The API changed" && pending[0].prompt.contains("not the user"));
+        let notices = crate::sessions::history::History::new(&store.dir()).read(&me).unwrap();
+        assert_eq!(notices.len(), 1, "the limit is announced once");
+
+        // The user writes in one of the two: they may continue.
+        app.handle().state::<SessionManager>().send(app.handle(), "busy", "go on".into(), None, vec![]).unwrap();
+        assert!(!call("chat_send", json!({"chat":"busy","message":"again"})).await.0);
+
+        // History written before messages had a sender still loads.
+        let old = r#"{"kind":"prompt","text":"x","model":null,"at":"2026-01-01T00:00:00Z"}"#;
+        assert!(serde_json::from_str::<crate::sessions::stream::ChatItem>(old).is_ok());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Two real chats (haiku, a few cents): one in consult mode asks, the other answers by itself.
+    /// `cargo test chats_e2e -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn chats_e2e() {
+        let root = std::env::temp_dir().join(format!("claude-storm-chats-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (app, asker) = app_with_session(&root, 49_400);
+        let handle = app.handle().clone();
+        url_for(&app, &asker).await;
+        let store = handle.state::<Store>();
+        store
+            .write(|d| {
+                let base = d.sessions[0].clone();
+                d.sessions[0].mode = SessionMode::Consult;
+                d.sessions.push(Session { id: "backend".into(), title: "Backend".into(), claude_session_id: uuid::Uuid::new_v4().to_string(), ..base });
+                Ok(())
+            })
+            .unwrap();
+        let prompt = "Ask the chat titled Backend, with chat_send, how much 17 + 25 is and to answer you. Do not compute it yourself. When its answer arrives, tell me the number.";
+        handle.state::<SessionManager>().send(&handle, &asker, prompt.into(), None, vec![]).unwrap();
+        let got_reply = || {
+            let history = crate::sessions::history::History::new(&store.dir()).read(&asker).unwrap();
+            history.iter().any(|i| matches!(i, crate::sessions::stream::ChatItem::Prompt { from: Some(f), text, .. } if f.session_id == "backend" && text.contains("42")))
+        };
+        for _ in 0..240 {
+            if got_reply() && !handle.state::<SessionManager>().is_running(&asker) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        for id in [asker.as_str(), "backend"] {
+            let s = store.session(id).unwrap();
+            println!("{id}: {:?} approvals={:?} summary={:?} err={:?}", s.status, s.approvals.iter().map(|a| &a.tool_name).collect::<Vec<_>>(), s.summary, s.last_error);
+        }
+        handle.state::<SessionManager>().kill_all();
+        assert!(got_reply(), "no reply");
+        assert!(store.session(&asker).unwrap().summary.unwrap_or_default().contains("42"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn control_server_needs_its_token_and_drives_sessions() {
+        let root = std::env::temp_dir().join(format!("claude-storm-control-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (app, session_id) = app_with_session(&root, 49_200);
+        let handle = app.handle().clone();
+        handle.manage(control::ControlMcp::default());
+        let port = 46_000 + (std::process::id() % 1000) as u16;
+        let store = handle.state::<Store>();
+        store
+            .write(|d| {
+                d.control = ControlSettings { enabled: true, port, token: Some("secret".into()) };
+                Ok(())
+            })
+            .unwrap();
+        control::apply(&handle);
+        // Applying again must be able to take the same port.
+        control::apply(&handle);
+        for _ in 0..50 {
+            if handle.state::<control::ControlMcp>().status().0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(handle.state::<control::ControlMcp>().status(), (true, None));
+
+        let url = format!("http://127.0.0.1:{port}/mcp");
+        let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        assert_eq!(post(&url, list.clone()).await.0, 401);
+        let send = |token: &'static str, body: Value| {
+            let url = url.clone();
+            async move {
+                let res = reqwest::Client::new().post(url).bearer_auth(token).json(&body).send().await.unwrap();
+                (res.status().as_u16(), res.json::<Value>().await.unwrap_or_default())
+            }
+        };
+        assert_eq!(send("wrong", list.clone()).await.0, 401);
+        let (status, reply) = send("secret", list).await;
+        assert_eq!((status, reply["result"]["tools"].as_array().unwrap().len()), (200, 11));
+        let call = |name: &str, args: Value| {
+            let body = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args}});
+            async {
+                let result = send("secret", body).await.1["result"].clone();
+                (result["isError"].as_bool().unwrap(), result["content"][0]["text"].as_str().unwrap().to_string())
+            }
+        };
+
+        let (err, text) = call("session_create", json!({"project":"MCP","title":"From outside","repos":["web"]})).await;
+        assert!(!err, "{text}");
+        let created: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((created["mode"].as_str(), created["status"].as_str()), (Some("consult"), Some("idle")));
+        assert!(call("sessions_list", json!({})).await.1.contains("From outside"));
+        assert!(call("session_create", json!({"project":"nope","title":"x"})).await.0);
+
+        // A question waiting in a chat: incomplete answers are refused, complete ones reach it.
+        let question = json!({"questions":[{"question":"Color?","options":[]}]});
+        let (h, sid) = (handle.clone(), session_id.clone());
+        let asked = tokio::spawn(async move { tools::call(&h, &sid, tools::APPROVAL_TOOL, &json!({"tool_name":"AskUserQuestion","input":question})).await.unwrap() });
+        let waited: Value = serde_json::from_str(&call("session_wait", json!({"session":session_id,"wait_seconds":5})).await.1).unwrap();
+        let approval = waited["approvals"][0]["id"].clone();
+        assert!(approval.is_string(), "{waited}");
+        assert!(call("approval_answer", json!({"session":session_id,"approval":approval,"allow":true})).await.0);
+        assert!(!call("approval_answer", json!({"session":session_id,"approval":approval,"allow":true,"answers":{"Color?":"Azul"}})).await.0);
+        assert!(asked.await.unwrap().contains("Azul"));
+        assert!(call("approval_answer", json!({"session":session_id,"approval":approval,"allow":true})).await.0);
+
+        store.write(|d| { d.control.enabled = false; Ok(()) }).unwrap();
+        control::apply(&handle);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn data_from_before_the_control_server_still_loads() {
+        let data: AppData = serde_json::from_str("{}").unwrap();
+        assert!(!data.control.enabled && data.control.token.is_none());
+        assert_eq!(data.control.port, DEFAULT_CONTROL_PORT);
     }
 
     /// Real Claude Code run (costs a few cents of haiku): `cargo test mcp_e2e -- --ignored --nocapture`.

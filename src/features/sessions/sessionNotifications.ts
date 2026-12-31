@@ -1,6 +1,6 @@
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import type { NotificationMode, Session } from "../../types";
+import type { NotificationMode, PlanTask, Session } from "../../types";
 import { t, tn } from "../../i18n";
 
 /** Statuses that mean Claude finished a turn and the user may want to look. */
@@ -49,6 +49,8 @@ export async function notifyApproval(session: Session, mode: NotificationMode, s
 
 /** True when a working → finished transition should alert the user. */
 export function finishedTurn(before: Session | undefined, after: Session): boolean {
+  // The queue tells how its plans end; their chats may take several turns.
+  if (after.planId) return false;
   return before?.status === "working" && FINISHED.has(after.status);
 }
 
@@ -75,6 +77,31 @@ export async function notifySessionFinished(session: Session, mode: Notification
     if (!granted) granted = (await requestPermission()) === "granted";
     if (!granted) return;
     sendNotification({ title: title(session), body: body(session), sound: "Glass" });
+  } catch {
+    return;
+  }
+}
+
+/** Tells the user a queued plan needs them or is ready to review. */
+export async function notifyPlan(plan: PlanTask, mode: NotificationMode) {
+  if (mode === "off") return;
+  const focused = await getCurrentWindow().isFocused().catch(() => false);
+  if (mode === "background" && focused) return;
+  if (!focused) {
+    watchFocus();
+    unseen += 1;
+    getCurrentWindow().setBadgeCount(unseen).catch(() => undefined);
+  }
+  try {
+    let granted = await isPermissionGranted();
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (!granted) return;
+    const review = plan.status === "review";
+    sendNotification({
+      title: review ? t("Plan to review · {title}", { title: plan.title }) : t("Plan stopped · {title}", { title: plan.title }),
+      body: (plan.note ?? t("Open the plans to see it.")).slice(0, 200),
+      sound: "Glass",
+    });
   } catch {
     return;
   }

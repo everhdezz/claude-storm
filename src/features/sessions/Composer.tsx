@@ -17,7 +17,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { modelLabel, PERMISSION_OPTIONS, savePastedFile } from "../../api/sessions";
 import { notifyError } from "../../hooks/notify";
-import { modelOptions } from "../../api/settings";
+import { defaultModelFor, modelOptions } from "../../api/settings";
 import type { ClaudeAccount } from "../../types";
 import { useProjectContext } from "../project/ProjectContext";
 import { AccountLink } from "../settings/AccountLink";
@@ -81,7 +81,7 @@ export function Composer({
   const { account: projectAccount, settings } = useProjectContext();
   const locked = lockedAccount !== undefined;
   const account = locked ? lockedAccount : projectAccount;
-  const effectiveDefault = account?.defaultModel ?? settings.defaultModel;
+  const effectiveDefault = defaultModelFor(account, settings);
   const blocked = !account;
   const [draft] = useState(() => loadDraft(draftKey));
   const [text, setText] = useState(draft.text);

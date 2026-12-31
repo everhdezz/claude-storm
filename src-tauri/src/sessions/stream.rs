@@ -24,6 +24,9 @@ pub enum ChatItem {
         #[serde(default)]
         attachments: Vec<String>,
         at: DateTime<Utc>,
+        /// The chat that sent it; None when the user wrote it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<crate::models::ChatSender>,
     },
     Text { text: String },
     ToolUse { id: String, name: String, input: Value },

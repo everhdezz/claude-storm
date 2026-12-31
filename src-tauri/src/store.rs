@@ -34,7 +34,12 @@ impl Store {
             if matches!(session.status, SessionStatus::Working | SessionStatus::Queued) {
                 session.status = SessionStatus::Interrupted;
             }
+            // Approved but never started: it waits in the chat as a message the user sends or removes.
+            if std::mem::take(&mut session.implement_next) {
+                crate::sessions::manager::queue_implementation(session);
+            }
         }
+        crate::sessions::plans::after_restart(&mut data);
         Ok(Self { path, data: Mutex::new(data) })
     }
 

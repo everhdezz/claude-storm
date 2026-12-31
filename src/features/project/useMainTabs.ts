@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { arrayMove } from "@dnd-kit/sortable";
 
 /** A tab of the main area: a chat (null = the "new chat" home), a wiki page or a repo file. */
 export type MainTab =
@@ -93,8 +94,13 @@ export function useMainTabs(initial: TabsUiState, onChange: (state: TabsUiState)
     });
   }
 
+  /** Moves the tab at `from` to `to` (dragged in the tab bar). */
+  function move(from: number, to: number) {
+    setState((s) => (from === to || !s.tabs[from] || !s.tabs[to] ? s : { ...s, tabs: arrayMove(s.tabs, from, to) }));
+  }
+
   const activeTab = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
-  return { tabs: state.tabs, active: state.active, activeTab, open, replace, activate, close, closeWhere, relocateWiki };
+  return { tabs: state.tabs, active: state.active, activeTab, open, replace, activate, close, closeWhere, relocateWiki, move };
 }
 
 export type MainTabs = ReturnType<typeof useMainTabs>;

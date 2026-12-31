@@ -1,12 +1,13 @@
 import { Fragment, useState } from "react";
 import { Badge, Group, Loader, Paper, Text, UnstyledButton } from "@mantine/core";
-import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconFile, IconListDetails, IconStack2 } from "@tabler/icons-react";
-import ReactMarkdown from "react-markdown";
+import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconFile, IconListDetails, IconMessages, IconStack2 } from "@tabler/icons-react";
+import { useNavigate } from "react-router";
 import { CopyablePre } from "./CopyablePre";
-import { AttachmentViewer } from "./AttachmentViewer";
-import { MarkdownImage, MarkdownLink, MarkdownSession, urlTransform } from "./MarkdownImage";
+import { AttachmentViewerProvider } from "./AttachmentViewer";
+import { Markdown } from "./Markdown";
+import { MarkdownSession } from "./MarkdownImage";
+import { useOpenAttachment } from "./openAttachment";
 import { SharedFiles, sharedFiles } from "./SharedFiles";
-import remarkGfm from "remark-gfm";
 import { modelLabel } from "../../api/sessions";
 import type { ChatItem } from "../../types";
 import { relativeTime } from "../../utils/time";
@@ -100,32 +101,34 @@ export function ChatItems({ sessionId, items, streaming, working = false }: { se
 
   return (
     <MarkdownSession.Provider value={sessionId}>
-      <div className={classes.thread}>
-        {turns.map((turn, i) => {
-          const last = i === turns.length - 1;
-          const liveStream = last && turn.live ? streaming : "";
-          // Files Claude handed over stay in sight, even while the steps are collapsed.
-          const shared = sharedFiles(
-            turn.activity.flatMap((e) => (e.item.kind === "toolUse" ? [e.item] : [])),
-            results,
-          );
-          return (
-            <Fragment key={turn.prompt?.index ?? `t${i}`}>
-              {turn.prompt && <PromptBubble sessionId={sessionId} item={turn.prompt.item as Extract<ChatItem, { kind: "prompt" }>} />}
-              {turn.activity.length > 0 && (
-                <Activity entries={turn.activity} results={results} live={turn.live} streaming={liveStream} />
-              )}
-              {turn.answer.map(({ item, index }) => (item.kind === "text" ? <Markdown key={index} text={item.text} /> : null))}
-              {/* Before the first tool call a reply streams as plain text, as in any chat. */}
-              {turn.activity.length === 0 && liveStream && <Markdown text={liveStream} />}
-              {shared.length > 0 && <SharedFiles sessionId={sessionId} files={shared} />}
-              {turn.trailer.map(({ item, index }) => renderTrailer(item, index))}
-              {!turn.live && <TurnTotal turn={turn} />}
-            </Fragment>
-          );
-        })}
-        {!working && streaming && <Markdown text={streaming} />}
-      </div>
+      <AttachmentViewerProvider>
+        <div className={classes.thread}>
+          {turns.map((turn, i) => {
+            const last = i === turns.length - 1;
+            const liveStream = last && turn.live ? streaming : "";
+            // Files Claude handed over stay in sight, even while the steps are collapsed.
+            const shared = sharedFiles(
+              turn.activity.flatMap((e) => (e.item.kind === "toolUse" ? [e.item] : [])),
+              results,
+            );
+            return (
+              <Fragment key={turn.prompt?.index ?? `t${i}`}>
+                {turn.prompt && <PromptBubble sessionId={sessionId} item={turn.prompt.item as Extract<ChatItem, { kind: "prompt" }>} />}
+                {turn.activity.length > 0 && (
+                  <Activity entries={turn.activity} results={results} live={turn.live} streaming={liveStream} />
+                )}
+                {turn.answer.map(({ item, index }) => (item.kind === "text" ? <Markdown key={index} text={item.text} /> : null))}
+                {/* Before the first tool call a reply streams as plain text, as in any chat. */}
+                {turn.activity.length === 0 && liveStream && <Markdown text={liveStream} />}
+                {shared.length > 0 && <SharedFiles sessionId={sessionId} files={shared} />}
+                {turn.trailer.map(({ item, index }) => renderTrailer(item, index))}
+                {!turn.live && <TurnTotal turn={turn} />}
+              </Fragment>
+            );
+          })}
+          {!working && streaming && <Markdown text={streaming} />}
+        </div>
+      </AttachmentViewerProvider>
     </MarkdownSession.Provider>
   );
 }
@@ -266,11 +269,25 @@ function Activity({ entries, results, live, streaming }: { entries: Entry[]; res
 
 /** The user's prompt, right aligned. */
 function PromptBubble({ sessionId, item }: { sessionId: string; item: Extract<ChatItem, { kind: "prompt" }> }) {
-  const { settings } = useProjectContext();
-  const [viewing, setViewing] = useState<string | null>(null);
+  const { project, settings } = useProjectContext();
+  const navigate = useNavigate();
+  const { from } = item;
+  const openAttachment = useOpenAttachment();
   const catalog = settings.catalog;
   return (
-    <div className={classes.promptRow} data-prompt>
+    <div className={classes.promptRow} data-prompt data-from-chat={from ? true : undefined}>
+      {from && (
+        <UnstyledButton
+          className={classes.promptFrom}
+          onClick={() => navigate(`/project/${project.id}/session/${from.sessionId}`)}
+          title={t("Open that chat")}
+        >
+          <IconMessages size={13} />
+          <Text size="xs" truncate>
+            {t("From: {chat}", { chat: from.title })}
+          </Text>
+        </UnstyledButton>
+      )}
       <Paper className={`${classes.prompt} selectable`} radius="md" px="md" py={8}>
         <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
           {item.text}
@@ -281,7 +298,7 @@ function PromptBubble({ sessionId, item }: { sessionId: string; item: Extract<Ch
               <UnstyledButton
                 key={name}
                 className={`${classes.attachment} ${classes.attachmentChip}`}
-                onClick={() => setViewing(name)}
+                onClick={() => openAttachment({ sessionId, name })}
                 title={t("View attachment")}
               >
                 <IconFile size={12} />
@@ -290,24 +307,10 @@ function PromptBubble({ sessionId, item }: { sessionId: string; item: Extract<Ch
             ))}
           </Group>
         )}
-        <AttachmentViewer attachment={viewing ? { sessionId, name: viewing } : null} onClose={() => setViewing(null)} />
       </Paper>
       <Text size="xs" c="dimmed" mt={4}>
         {[item.account, item.model ? modelLabel(item.model, catalog) : null, relativeTime(item.at)].filter(Boolean).join(" · ")}
       </Text>
-    </div>
-  );
-}
-
-const MARKDOWN_COMPONENTS = { pre: CopyablePre, img: MarkdownImage, a: MarkdownLink };
-
-/** Assistant text rendered as GitHub-flavored Markdown; code blocks get a copy button. */
-function Markdown({ text, muted = false }: { text: string; muted?: boolean }) {
-  return (
-    <div className={`${classes.markdown} ${muted ? classes.markdownMuted : ""} selectable`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS} urlTransform={urlTransform}>
-        {text}
-      </ReactMarkdown>
     </div>
   );
 }

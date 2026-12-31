@@ -13,6 +13,9 @@ pub struct AppData {
     pub jira: Option<JiraSettings>,
     #[serde(default)]
     pub sessions: Vec<Session>,
+    /// Approved plans waiting for (or being run by) their own chat, in queue order.
+    #[serde(default)]
+    pub plans: Vec<PlanTask>,
     #[serde(default)]
     pub accounts: Vec<ClaudeAccount>,
     #[serde(default)]
@@ -23,6 +26,28 @@ pub struct AppData {
     /// Client side: other machines (in server mode) this app shows projects from.
     #[serde(default)]
     pub remote_servers: Vec<RemoteServer>,
+    /// MCP server for assistants outside the app (see `mcp::control`).
+    #[serde(default)]
+    pub control: ControlSettings,
+}
+
+/// Port of the control MCP unless changed.
+pub const DEFAULT_CONTROL_PORT: u16 = 47824;
+
+/// Settings of the control MCP, only ever read on this machine (never sent to a remote client).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ControlSettings {
+    pub enabled: bool,
+    pub port: u16,
+    /// Bearer token assistants must send; created when the server is first turned on.
+    pub token: Option<String>,
+}
+
+impl Default for ControlSettings {
+    fn default() -> Self {
+        Self { enabled: false, port: DEFAULT_CONTROL_PORT, token: None }
+    }
 }
 
 /// Port the gateway listens on unless changed.
@@ -238,6 +263,167 @@ pub struct Session {
     /// Background work (bash, subagents, monitors) Claude Code is still waiting on in this turn.
     #[serde(default)]
     pub background_tasks: Vec<String>,
+    /// The user approved this chat's plan: it is implemented as the next turn. Kept on disk so the
+    /// approval outlives a turn that ends badly or a restart.
+    #[serde(default)]
+    pub implement_next: bool,
+    /// Queued plan this chat runs (see `sessions::plans`).
+    #[serde(default)]
+    pub plan_id: Option<String>,
+    /// Claude conversation the first turn continues from, as a fork.
+    #[serde(default)]
+    pub fork_from: Option<String>,
+}
+
+/// Lifecycle of a queued plan.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanStatus {
+    Queued,
+    /// Its chat is working, or its result is being tested and merged (see `phase`).
+    Running,
+    /// Stopped half way: it keeps its repos until the user acts.
+    NeedsYou,
+    /// Finished, but nothing proves it works or it could not be merged by itself.
+    Review,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// What happens to a running plan once Claude reports it finished.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanPhase {
+    Checking,
+    /// Tests passed; waiting for the main checkout to be free to merge.
+    Merging,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaceChoice {
+    #[default]
+    Auto,
+    Main,
+    Worktree,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ContextChoice {
+    #[default]
+    Auto,
+    Clean,
+    Conversation,
+}
+
+/// Whether a project's plans may get git worktrees.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreePolicy {
+    #[default]
+    Auto,
+    Never,
+    Always,
+}
+
+/// A file a plan expects to change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanFile {
+    pub repo_id: String,
+    pub path: String,
+}
+
+/// A command that proves a plan works. Claude may propose it, but only the user confirms it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanCheck {
+    pub repo_id: String,
+    pub command: String,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+/// State of a repo's main checkout (git trees) around a plan that edits it, to tell its changes apart.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSnapshot {
+    pub start: String,
+    #[serde(default)]
+    pub end: Option<String>,
+}
+
+/// An approved plan in a project's queue. Its Markdown lives in `plans/<id>.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanTask {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    /// Chat that made the plan, and the one that runs it.
+    pub origin_session_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub repo_ids: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<PlanFile>,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    pub permission_mode: String,
+    #[serde(default)]
+    pub place_choice: PlaceChoice,
+    /// Where it ended up working, and why.
+    #[serde(default)]
+    pub place: Option<PlaceChoice>,
+    #[serde(default)]
+    pub place_reason: Option<String>,
+    #[serde(default)]
+    pub context_choice: ContextChoice,
+    /// The planning chat says the plan is not enough without its conversation.
+    #[serde(default)]
+    pub needs_conversation: bool,
+    /// What the planning chat knows and the plan does not say.
+    #[serde(default)]
+    pub brief: Option<String>,
+    #[serde(default)]
+    pub checks: Vec<PlanCheck>,
+    /// Plan that must be done before this one starts.
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default)]
+    pub base_commits: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub snapshots: std::collections::HashMap<String, PlanSnapshot>,
+    pub status: PlanStatus,
+    #[serde(default)]
+    pub phase: Option<PlanPhase>,
+    /// The planning chat finished handing it over.
+    #[serde(default)]
+    pub ready: bool,
+    /// Started by hand: ignores the project's limit (not other work in its repos).
+    #[serde(default)]
+    pub forced: bool,
+    /// Its chat reported the work finished in the current turn.
+    #[serde(default)]
+    pub reported_done: bool,
+    /// Times its chat was asked to fix failing tests or merge conflicts.
+    #[serde(default)]
+    pub fix_attempts: u8,
+    /// Why it is still in the queue.
+    #[serde(default)]
+    pub waiting: Option<String>,
+    /// Why it stopped or needs a review.
+    #[serde(default)]
+    pub note: Option<String>,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub finished_at: Option<DateTime<Utc>>,
 }
 
 /// Something Claude Code needs the user to decide: a tool permission or an AskUserQuestion.
@@ -263,6 +449,17 @@ pub struct PendingMessage {
     #[serde(default)]
     pub attachments: Vec<String>,
     pub at: DateTime<Utc>,
+    /// The chat that sent it; None when the user wrote it.
+    #[serde(default)]
+    pub from: Option<ChatSender>,
+}
+
+/// Another chat of the project that wrote a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSender {
+    pub session_id: String,
+    pub title: String,
 }
 
 fn default_version() -> u32 {
@@ -287,6 +484,17 @@ pub struct Project {
     pub layout: Vec<LayoutItem>,
     #[serde(default)]
     pub ui_state: Option<serde_json::Value>,
+    /// Plans of this project that may run at once (the global limit still applies).
+    #[serde(default = "default_max_plans")]
+    pub max_parallel: usize,
+    #[serde(default)]
+    pub queue_paused: bool,
+    #[serde(default)]
+    pub worktree_policy: WorktreePolicy,
+}
+
+pub fn default_max_plans() -> usize {
+    2
 }
 
 /// Top-level entry of a project's repo tree: a loose repo or a one-level group of repos.
@@ -467,6 +675,9 @@ mod tests {
                 LayoutItem::Repo { repo_id: "a".into() },
             ],
             ui_state: None,
+            max_parallel: 2,
+            queue_paused: false,
+            worktree_policy: Default::default(),
         };
         assert_eq!(
             project.normalized_layout(),

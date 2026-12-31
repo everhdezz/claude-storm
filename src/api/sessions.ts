@@ -1,6 +1,7 @@
 import type { ApprovalDecision, AppSettings, CatalogModel, ChatItem, ClaudeAccount, NewSessionInput, PendingMessage, RepoDiff, Session, SessionFolder, WorktreeCleanup } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import { call, currentServerId, errorMessage } from "./tauri";
+import { defaultModelFor } from "./settings";
 import { t } from "../i18n";
 
 export const SESSION_CHANGED = "session-changed";
@@ -109,7 +110,7 @@ export function modelLabel(model: string | null | undefined, catalog: CatalogMod
 
 /** Model of a session: the one picked for the chat, else the one Claude Code reported, else the defaults. */
 export function sessionModelLabel(session: Session, account: ClaudeAccount | null, settings: AppSettings): string {
-  const model = session.model ?? session.lastModel ?? account?.defaultModel ?? settings.defaultModel;
+  const model = session.model ?? session.lastModel ?? defaultModelFor(account, settings);
   return model ? modelLabel(model, settings.catalog) : t("Claude Code's model");
 }
 

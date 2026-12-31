@@ -62,6 +62,62 @@ export interface Project {
   color: string | null;
   layout: LayoutItem[];
   uiState: unknown;
+  /** Queued plans that may run at once. */
+  maxParallel: number;
+  worktreePolicy: WorktreePolicy;
+}
+
+/** Whether queued plans may get git worktrees. */
+export type WorktreePolicy = "auto" | "never" | "always";
+export type PlanStatus = "queued" | "running" | "needsYou" | "review" | "done" | "failed" | "cancelled";
+export type PlanPlace = "auto" | "main" | "worktree";
+export type PlanContext = "auto" | "clean" | "conversation";
+export type PlanAction = "start" | "cancel" | "retry" | "done" | "integrate" | "verify" | "remove";
+
+/** A command that proves a plan works; the ones Claude proposes only run once confirmed. */
+export interface PlanCheck {
+  repoId: string;
+  command: string;
+  confirmed: boolean;
+}
+
+/** An approved plan in the project's queue (its Markdown is read apart, see `planText`). */
+export interface PlanTask {
+  id: string;
+  projectId: string;
+  title: string;
+  /** Chat that made the plan, and the one that runs it. */
+  originSessionId: string;
+  sessionId: string | null;
+  repoIds: string[];
+  files: { repoId: string; path: string }[];
+  model: string | null;
+  permissionMode: string;
+  placeChoice: PlanPlace;
+  /** Where it ended up working, and why. */
+  place: PlanPlace | null;
+  placeReason: string | null;
+  contextChoice: PlanContext;
+  needsConversation: boolean;
+  brief: string | null;
+  checks: PlanCheck[];
+  /** Plan that must be done first. */
+  after: string | null;
+  status: PlanStatus;
+  phase: "checking" | "merging" | null;
+  /** Why it is still in the queue. */
+  waiting: string | null;
+  /** Why it stopped or needs a review. */
+  note: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface PlanQueue {
+  projectId: string;
+  paused: boolean;
+  plans: PlanTask[];
 }
 
 export type LayoutItem =
@@ -207,6 +263,8 @@ export interface Session {
   outputTokens: number;
   /** Background work (shell commands, subagents, monitors) Claude Code is still waiting on. */
   backgroundTasks: string[];
+  /** Queued plan this chat runs. */
+  planId: string | null;
 }
 
 export interface ApprovalRequest {
@@ -224,6 +282,8 @@ export interface ApprovalDecision {
   /** AskUserQuestion: question text → chosen label(s), comma-separated for multi-select. */
   answers?: Record<string, string>;
   message?: string;
+  /** For a plan: leave it in the project's queue for another chat to run. */
+  queue?: boolean;
 }
 
 export interface PendingMessage {
@@ -233,10 +293,18 @@ export interface PendingMessage {
   model: string | null;
   attachments: string[];
   at: string;
+  /** The chat that sent it; missing when the user wrote it. */
+  from?: ChatSender | null;
+}
+
+/** Another chat of the project that wrote a message. */
+export interface ChatSender {
+  sessionId: string;
+  title: string;
 }
 
 export type ChatItem =
-  | { kind: "prompt"; text: string; model: string | null; account?: string | null; attachments?: string[]; at: string }
+  | { kind: "prompt"; text: string; model: string | null; account?: string | null; attachments?: string[]; at: string; from?: ChatSender | null }
   | { kind: "text"; text: string }
   | { kind: "toolUse"; id: string; name: string; input: Record<string, unknown> }
   | { kind: "toolResult"; toolUseId: string; content: string; isError: boolean }

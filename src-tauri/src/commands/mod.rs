@@ -1,6 +1,7 @@
 pub mod files;
 pub mod git;
 pub mod keep_awake;
+pub mod plans;
 pub mod processes;
 pub mod profiles;
 pub mod projects;

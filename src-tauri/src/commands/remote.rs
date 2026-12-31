@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::error::{AppError, AppResult};
 use crate::i18n::tr;
+use crate::mcp::control::{self, ControlMcp};
 use crate::models::{RemoteServer, DEFAULT_SERVER_PORT};
 use crate::remote::client::{RemoteHub, RemoteStatus, ServerInfo};
 use crate::remote::server::{self, Gateway, GatewayStatus};
@@ -140,6 +141,61 @@ pub fn server_launch_at_login(store: State<Store>, gateway: State<Gateway>, on: 
         std::fs::remove_file(&path)?;
     }
     Ok(server_view(&store, &gateway))
+}
+
+// ---------- Control MCP (assistants outside the app) ----------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMcpView {
+    pub enabled: bool,
+    pub port: u16,
+    pub token: Option<String>,
+    pub listening: bool,
+    pub error: Option<String>,
+    /// This machine's Tailscale addresses, for assistants running on another one.
+    pub addresses: Vec<String>,
+}
+
+fn control_view(app: &AppHandle) -> ControlMcpView {
+    let settings = app.state::<Store>().read(|d| d.control.clone());
+    let (listening, error) = app.state::<ControlMcp>().status();
+    ControlMcpView { enabled: settings.enabled, port: settings.port, token: settings.token, listening, error, addresses: server::tailscale_addresses() }
+}
+
+#[tauri::command]
+pub fn control_mcp_get(app: AppHandle) -> ControlMcpView {
+    control_view(&app)
+}
+
+/// Turns the control MCP on or off and changes its port.
+#[tauri::command]
+pub async fn control_mcp_set(app: AppHandle, enabled: bool, port: u16) -> AppResult<ControlMcpView> {
+    if port < 1024 {
+        return Err(AppError::msg(tr("Use a port of 1024 or above.", "Usa un puerto de 1024 o mayor.")));
+    }
+    app.state::<Store>().write(|d| {
+        d.control.enabled = enabled;
+        d.control.port = port;
+        if enabled && d.control.token.is_none() {
+            d.control.token = Some(control::new_token());
+        }
+        Ok(())
+    })?;
+    control::apply(&app);
+    // The bind result arrives asynchronously; give it a moment so the view shows errors.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    Ok(control_view(&app))
+}
+
+/// Replaces the token: assistants using the old one stop working right away.
+#[tauri::command]
+pub fn control_mcp_new_token(app: AppHandle) -> AppResult<ControlMcpView> {
+    app.state::<Store>().write(|d| {
+        d.control.token = Some(control::new_token());
+        Ok(())
+    })?;
+    Ok(control_view(&app))
 }
 
 // ---------- Client side: remote servers ----------

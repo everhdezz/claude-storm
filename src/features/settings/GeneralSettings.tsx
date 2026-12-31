@@ -4,12 +4,14 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { setEditor, setLanguage, setMaxParallelSessions, setNotifications } from "../../api/settings";
 import type { NotificationMode } from "../../types";
 import { notifyError } from "../../hooks/notify";
+import { setProjectQueue } from "../../api/plans";
+import type { WorktreePolicy } from "../../types";
 import { useProjectContext } from "../project/ProjectContext";
 import { detectLocale, LOCALES, t, type LanguagePref } from "../../i18n";
 
 /** App-wide limits. */
 export function GeneralSettings() {
-  const { settings } = useProjectContext();
+  const { settings, project } = useProjectContext();
   const [editor, setEditorDraft] = useState(settings.editor);
   return (
     <Stack>
@@ -38,6 +40,31 @@ export function GeneralSettings() {
       <Text size="xs" c="dimmed">
         {t("Applies to every open project.")}
       </Text>
+      <Text size="sm" fw={600} mt="xs">
+        {t("Queued plans of {project}", { project: project.name })}
+      </Text>
+      <NumberInput
+        label={t("Plans running at once")}
+        description={t("Only in this project; the limit above still applies. With little free memory it runs fewer.")}
+        min={1}
+        max={10}
+        w={260}
+        value={project.maxParallel}
+        onChange={(v) => typeof v === "number" && setProjectQueue(project.id, { maxParallel: v }).catch((err) => notifyError(err))}
+      />
+      <Select
+        label="Worktrees"
+        description={t("“Only when needed” uses the project folder while it is free and never copies Godot or very heavy repos.")}
+        w={360}
+        allowDeselect={false}
+        value={project.worktreePolicy}
+        onChange={(v) => v && setProjectQueue(project.id, { worktreePolicy: v as WorktreePolicy }).catch((err) => notifyError(err))}
+        data={[
+          { value: "auto", label: t("Only when needed") },
+          { value: "never", label: t("Never: one plan at a time per repo") },
+          { value: "always", label: t("Always") },
+        ]}
+      />
       <TextInput
         label="Editor"
         description={t("For “Open in editor”. On macOS it is the app name (WebStorm, Visual Studio Code, Cursor…); on other systems, the command.")}

@@ -1,50 +1,37 @@
-import { useEffect, useState } from "react";
-import { Button, Center, Loader, ScrollArea, Select, Stack, Text, TextInput } from "@mantine/core";
+import { useState } from "react";
+import { Button, Center, Loader, Menu, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { modals } from "@mantine/modals";
-import { IconSearch } from "@tabler/icons-react";
+import { IconChevronDown, IconDeviceLaptop, IconSearch, IconServer } from "@tabler/icons-react";
 import { createProjectOn, deleteProjectOn, openProjectWindowOn, renameProjectOn } from "../../api/projects";
-import { useRemoteServers } from "../remote/useRemoteStatus";
-import { statusBadge } from "../remote/ServersPane";
 import { notifyError } from "../../hooks/notify";
-import type { ProjectSummary } from "../../types";
 import { ProjectNameModal } from "./ProjectNameModal";
+import { ProjectGroupHeader } from "./ProjectGroupHeader";
 import { ProjectRow } from "./ProjectRow";
 import { useListKeyboard } from "./useListKeyboard";
-import { useProjects } from "./useProjects";
+import { filterGroups, flattenGroups, useAllProjects, type LocatedProject } from "./useProjects";
 import classes from "./welcome.module.css";
 import { t } from "../../i18n";
 
-type Dialog = { kind: "create" } | { kind: "rename"; project: ProjectSummary } | null;
+type Dialog = { kind: "create"; serverId: string | null } | { kind: "rename"; target: LocatedProject } | null;
 
-const LOCATION_KEY = "claudestorm:welcome:location";
-const LOCAL = "local";
-
-/** Searchable list of projects (of this Mac or of a remote server) with create, rename and delete actions. */
+/** Searchable list of the projects of this Mac and of every remote server, one category per machine. */
 export function ProjectsPane() {
-  const { servers, loaded } = useRemoteServers();
-  const [location, setLocation] = useState<string>(() => localStorage.getItem(LOCATION_KEY) ?? LOCAL);
-  const server = location === LOCAL ? null : location;
-  const { projects, loading, error } = useProjects(server);
-
-  useEffect(() => {
-    localStorage.setItem(LOCATION_KEY, location);
-  }, [location]);
-  // A server that was removed falls back to this Mac.
-  useEffect(() => {
-    if (loaded && server && !servers.some((s) => s.id === server)) setLocation(LOCAL);
-  }, [loaded, servers, server]);
+  const all = useAllProjects();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const needle = query.trim().toLowerCase();
-  const visible = projects.filter(
-    (p) => p.name.toLowerCase().includes(needle) || (p.rootHint ?? "").toLowerCase().includes(needle),
-  );
+  const hasServers = all.length > 1;
+  const groups = filterGroups(all, query);
+  const visible = flattenGroups(groups);
+  const isEmpty = all.every((g) => g.projects.length === 0);
+  const loading = all.every((g) => g.loading);
+  // While searching, categories without matches are left out.
+  const shown = groups.filter((g) => g.projects.length > 0 || (!query.trim() && hasServers));
 
-  async function open(project: ProjectSummary) {
+  async function open({ serverId, project }: LocatedProject) {
     try {
-      await openProjectWindowOn(server, project.id, project.name);
+      await openProjectWindowOn(serverId, project.id, project.name);
     } catch (err) {
       notifyError(err, t("Could not open the project"));
     }
@@ -53,9 +40,11 @@ export function ProjectsPane() {
   useListKeyboard({ items: visible, selectedIndex, onSelectIndex: setSelectedIndex, onActivate: open });
 
   async function handleCreate(name: string) {
+    if (dialog?.kind !== "create") return;
+    const { serverId } = dialog;
     try {
-      const created = await createProjectOn(server, name);
-      await openProjectWindowOn(server, created.id, created.name);
+      const created = await createProjectOn(serverId, name);
+      await openProjectWindowOn(serverId, created.id, created.name);
     } catch (err) {
       notifyError(err);
     }
@@ -64,13 +53,13 @@ export function ProjectsPane() {
   async function handleRename(name: string) {
     if (dialog?.kind !== "rename") return;
     try {
-      await renameProjectOn(server, dialog.project.id, name);
+      await renameProjectOn(dialog.target.serverId, dialog.target.project.id, name);
     } catch (err) {
       notifyError(err);
     }
   }
 
-  function confirmDelete(project: ProjectSummary) {
+  function confirmDelete({ serverId, project }: LocatedProject) {
     modals.openConfirmModal({
       title: t("Remove “{project}”", { project: project.name }),
       centered: true,
@@ -81,28 +70,13 @@ export function ProjectsPane() {
       ),
       labels: { confirm: t("Remove"), cancel: t("Cancel") },
       confirmProps: { color: "red" },
-      onConfirm: () => deleteProjectOn(server, project.id).catch((err) => notifyError(err)),
+      onConfirm: () => deleteProjectOn(serverId, project.id).catch((err) => notifyError(err)),
     });
   }
 
   return (
     <>
       <div className={classes.toolbar}>
-        {servers.length > 0 && (
-          <Select
-            w={190}
-            allowDeselect={false}
-            value={location}
-            onChange={(v) => {
-              setLocation(v ?? LOCAL);
-              setSelectedIndex(0);
-            }}
-            data={[
-              { value: LOCAL, label: t("This Mac") },
-              ...servers.map((s) => ({ value: s.id, label: `${s.name} · ${statusBadge(s).label}` })),
-            ]}
-          />
-        )}
         <TextInput
           className={classes.search}
           placeholder={t("Search projects")}
@@ -114,9 +88,32 @@ export function ProjectsPane() {
             setSelectedIndex(0);
           }}
         />
-        <Button variant="default" onClick={() => setDialog({ kind: "create" })}>
-          {t("New project")}
-        </Button>
+        {hasServers ? (
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <Button variant="default" rightSection={<IconChevronDown size={14} />}>
+                {t("New project")}
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Label>{t("Create it on")}</Menu.Label>
+              {all.map((g) => (
+                <Menu.Item
+                  key={g.key}
+                  leftSection={g.server ? <IconServer size={14} /> : <IconDeviceLaptop size={14} />}
+                  disabled={g.server !== null && g.server.status?.state !== "connected"}
+                  onClick={() => setDialog({ kind: "create", serverId: g.server?.id ?? null })}
+                >
+                  {g.name}
+                </Menu.Item>
+              ))}
+            </Menu.Dropdown>
+          </Menu>
+        ) : (
+          <Button variant="default" onClick={() => setDialog({ kind: "create", serverId: null })}>
+            {t("New project")}
+          </Button>
+        )}
       </div>
 
       <ScrollArea className={classes.list} type="auto">
@@ -124,36 +121,41 @@ export function ProjectsPane() {
           <Center py="xl">
             <Loader size="sm" />
           </Center>
-        ) : error ? (
-          <Center py={80}>
-            <Stack align="center" gap={4} maw={420}>
-              <Text fw={600}>{t("Could not reach the server")}</Text>
-              <Text size="sm" c="dimmed" ta="center">
-                {error}
-              </Text>
-            </Stack>
-          </Center>
-        ) : visible.length === 0 ? (
+        ) : shown.length === 0 ? (
           <Center py={80}>
             <Stack align="center" gap={4}>
-              <Text fw={600}>{projects.length === 0 ? t("You have no projects yet") : t("No results")}</Text>
+              <Text fw={600}>{isEmpty ? t("You have no projects yet") : t("No results")}</Text>
               <Text size="sm" c="dimmed">
-                {projects.length === 0 ? t("Create one and add the repos you work with.") : t("Try another name.")}
+                {isEmpty ? t("Create one and add the repos you work with.") : t("Try another name.")}
               </Text>
             </Stack>
           </Center>
         ) : (
           <div role="listbox">
-            {visible.map((p, index) => (
-              <ProjectRow
-                key={p.id}
-                project={p}
-                selected={index === selectedIndex}
-                onSelect={() => setSelectedIndex(index)}
-                onOpen={open}
-                onRename={(project) => setDialog({ kind: "rename", project })}
-                onDelete={confirmDelete}
-              />
+            {shown.map((group) => (
+              <div key={group.key} role="group" aria-label={group.name}>
+                {hasServers && <ProjectGroupHeader group={group} />}
+                {group.projects.length === 0 && (
+                  <Text size="sm" c="dimmed" px={12} py={6}>
+                    {group.loading ? t("Loading…") : (group.error ?? t("No projects here yet"))}
+                  </Text>
+                )}
+                {group.projects.map((p) => {
+                  const index = visible.findIndex((v) => v.project === p);
+                  const item = visible[index]!;
+                  return (
+                    <ProjectRow
+                      key={p.id}
+                      project={p}
+                      selected={index === selectedIndex}
+                      onSelect={() => setSelectedIndex(index)}
+                      onOpen={() => open(item)}
+                      onRename={() => setDialog({ kind: "rename", target: item })}
+                      onDelete={() => confirmDelete(item)}
+                    />
+                  );
+                })}
+              </div>
             ))}
           </div>
         )}
@@ -163,7 +165,7 @@ export function ProjectsPane() {
         opened={dialog !== null}
         title={dialog?.kind === "rename" ? t("Rename project") : t("New project")}
         submitLabel={dialog?.kind === "rename" ? t("Save") : t("Create and open")}
-        initialName={dialog?.kind === "rename" ? dialog.project.name : ""}
+        initialName={dialog?.kind === "rename" ? dialog.target.project.name : ""}
         onClose={() => setDialog(null)}
         onSubmit={dialog?.kind === "rename" ? handleRename : handleCreate}
       />

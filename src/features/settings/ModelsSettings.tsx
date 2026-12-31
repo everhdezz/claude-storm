@@ -1,15 +1,21 @@
 import { useState } from "react";
-import { Badge, Button, Group, Radio, Stack, Switch, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Group, Radio, Stack, Switch, Table, Text, Title } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
-import { refreshModelCatalog, setDefaultModel, setModelEnabled } from "../../api/settings";
+import { currentServerId } from "../../api/tauri";
+import { modelLabel } from "../../api/sessions";
+import { refreshModelCatalog, setDefaultModel, setModelEnabled, updateAccount } from "../../api/settings";
 import { notifyError, notifySuccess } from "../../hooks/notify";
 import { relativeTime } from "../../utils/time";
 import { useProjectContext } from "../project/ProjectContext";
+import { useServerStatus } from "../remote/useRemoteStatus";
 import { t } from "../../i18n";
 
 /** Models exposed by the installed Claude Code: enable/disable and pick the global default. */
 export function ModelsSettings() {
   const { project, settings } = useProjectContext();
+  const serverId = currentServerId();
+  const { name: serverName } = useServerStatus(serverId);
+  const overriding = settings.accounts.filter((a) => a.defaultModel && a.defaultModel !== settings.defaultModel);
   const [refreshing, setRefreshing] = useState(false);
 
   async function refresh() {
@@ -32,7 +38,7 @@ export function ModelsSettings() {
     <Stack>
       <Group justify="space-between" align="flex-start">
         <div>
-          <Title order={4}>{t("Models")}</Title>
+          <Title order={4}>{serverId ? t("Models on {server}", { server: serverName || t("the server") }) : t("Models")}</Title>
           <Text size="sm" c="dimmed">
             {t("The ones your Claude Code offers in /model. Disable the ones you do not want to see in pickers.")}
           </Text>
@@ -41,6 +47,23 @@ export function ModelsSettings() {
           {t("Refresh")}
         </Button>
       </Group>
+      {overriding.length > 0 && (
+        <Alert color="yellow" variant="light" p="xs">
+          <Stack gap={6}>
+            <Text size="xs">{t("These accounts have a model of their own, which wins over the default below:")}</Text>
+            {overriding.map((a) => (
+              <Group key={a.id} gap="xs" justify="space-between" wrap="nowrap">
+                <Text size="xs" fw={600} truncate>
+                  {a.alias} · {modelLabel(a.defaultModel, settings.catalog)}
+                </Text>
+                <Button size="compact-xs" variant="default" onClick={() => updateAccount(a.id, { defaultModel: "" }).catch((err) => notifyError(err))}>
+                  {t("Use the default")}
+                </Button>
+              </Group>
+            ))}
+          </Stack>
+        </Alert>
+      )}
       <Radio.Group value={settings.defaultModel ?? ""} onChange={(v) => setDefaultModel(v || null).catch((err) => notifyError(err))}>
         <Table verticalSpacing={6} highlightOnHover>
           <Table.Thead>

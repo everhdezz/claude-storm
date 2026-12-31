@@ -68,6 +68,11 @@ export function PendingQueue({ session, onEdit }: { session: Session; onEdit: (t
       {session.pending.map((m) => (
         <div key={m.id} className={classes.queueItem}>
           <Text size="xs" style={{ flex: 1, minWidth: 0 }} lineClamp={2}>
+            {m.from && (
+              <Text span inherit c="teal.4">
+                {t("From: {chat}", { chat: m.from.title })} ·{" "}
+              </Text>
+            )}
             {m.text || t("(attachments only)")}
           </Text>
           {m.attachments.length > 0 && (
@@ -80,11 +85,14 @@ export function PendingQueue({ session, onEdit }: { session: Session; onEdit: (t
               </Group>
             </Tooltip>
           )}
-          <Tooltip label={t("Edit (moves it back to the text box)")}>
-            <ActionIcon size="sm" variant="subtle" color="gray" onClick={() => edit(m.id)} aria-label={t("Edit queued message")}>
-              <IconPencil size={13} />
-            </ActionIcon>
-          </Tooltip>
+          {/* Another chat's words cannot be sent as the user's. */}
+          {!m.from && (
+            <Tooltip label={t("Edit (moves it back to the text box)")}>
+              <ActionIcon size="sm" variant="subtle" color="gray" onClick={() => edit(m.id)} aria-label={t("Edit queued message")}>
+                <IconPencil size={13} />
+              </ActionIcon>
+            </Tooltip>
+          )}
           <Tooltip label={t("Remove from the queue")}>
             <ActionIcon
               size="sm"

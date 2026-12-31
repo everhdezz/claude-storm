@@ -1,10 +1,9 @@
-import { useState } from "react";
 import { ActionIcon, Group, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconDownload, IconEye, IconFile, IconFileTypePdf, IconFileZip, IconPhoto } from "@tabler/icons-react";
 import type { ChatItem } from "../../types";
-import { AttachmentViewer } from "./AttachmentViewer";
 import { MarkdownImage } from "./MarkdownImage";
 import { downloadAttachment } from "./download";
+import { useOpenAttachment } from "./openAttachment";
 import classes from "./sessions.module.css";
 import { t } from "../../i18n";
 
@@ -62,7 +61,7 @@ function fileIcon(name: string) {
 
 /** The files Claude handed over in a turn, each with View and Download (images also as a preview). */
 export function SharedFiles({ sessionId, files }: { sessionId: string; files: SharedFile[] }) {
-  const [viewing, setViewing] = useState<string | null>(null);
+  const openAttachment = useOpenAttachment();
   return (
     <div className={classes.sharedFiles}>
       {files.map((file) => {
@@ -73,7 +72,7 @@ export function SharedFiles({ sessionId, files }: { sessionId: string; files: Sh
             {IMAGE.test(file.name) && <MarkdownImage src={file.name} alt={file.name} file={ref} />}
             <Group gap={8} wrap="nowrap">
               <Icon size={16} style={{ flexShrink: 0 }} />
-              <UnstyledButton onClick={() => setViewing(file.name)} style={{ minWidth: 0, flex: 1 }} title={t("View attachment")}>
+              <UnstyledButton onClick={() => openAttachment(ref)} style={{ minWidth: 0, flex: 1 }} title={t("View attachment")}>
                 <Text size="sm" truncate>
                   {file.name}
                 </Text>
@@ -84,7 +83,7 @@ export function SharedFiles({ sessionId, files }: { sessionId: string; files: Sh
                 </Text>
               )}
               <Tooltip label={t("View")} openDelay={300}>
-                <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => setViewing(file.name)} aria-label={t("View")}>
+                <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => openAttachment(ref)} aria-label={t("View")}>
                   <IconEye size={15} />
                 </ActionIcon>
               </Tooltip>
@@ -97,7 +96,6 @@ export function SharedFiles({ sessionId, files }: { sessionId: string; files: Sh
           </div>
         );
       })}
-      <AttachmentViewer attachment={viewing ? { sessionId, name: viewing } : null} onClose={() => setViewing(null)} />
     </div>
   );
 }

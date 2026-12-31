@@ -41,3 +41,7 @@
 .tabClose:hover {
   opacity: 1;
 }
+
+.tab[data-dragging] {
+  background: var(--dh-hover);
+}

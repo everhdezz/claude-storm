@@ -35,6 +35,7 @@ import {
 } from "../../api/remote";
 import { notifyError, notifySuccess } from "../../hooks/notify";
 import { relativeTime } from "../../utils/time";
+import { ControlMcpSection } from "./ControlMcpSection";
 import { useRemoteServers } from "./useRemoteStatus";
 import classes from "../welcome/welcome.module.css";
 import { t } from "../../i18n";
@@ -59,6 +60,8 @@ export function ServersPane() {
         <RemoteServersSection />
         <Divider />
         <ServerModeSection />
+        <Divider />
+        <ControlMcpSection />
       </Stack>
     </ScrollArea>
   );

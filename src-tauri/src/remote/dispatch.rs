@@ -202,6 +202,16 @@ pub async fn call(app: &AppHandle, ctx: &ConnCtx, cmd: &str, args: Value) -> Res
             r(c::sessions::session_answer_approval(app.clone(), st(), app.state(), x.session_id, x.approval_id, x.decision))
         }
         "session_commit" => { let x = args!(a; session_id: String, message: String); r(c::sessions::session_commit(st(), x.session_id, x.message).await) }
+        "list_plans" => { let x = args!(a; project_id: String); v(c::plans::list_plans(st(), x.project_id)) }
+        "plan_text" => { let x = args!(a; plan_id: String); r(c::plans::plan_text(st(), x.plan_id)) }
+        "update_plan" => { let x = args!(a; plan_id: String, patch: c::plans::PlanPatch); r(c::plans::update_plan(app.clone(), st(), x.plan_id, x.patch)) }
+        "reorder_plans" => { let x = args!(a; project_id: String, plan_ids: Vec<String>); r(c::plans::reorder_plans(app.clone(), st(), x.project_id, x.plan_ids)) }
+        "plan_action" => { let x = args!(a; plan_id: String, action: c::plans::PlanAction); r(c::plans::plan_action(app.clone(), x.plan_id, x.action).await) }
+        "set_queue_paused" => { let x = args!(a; project_id: String, paused: bool); r(c::plans::set_queue_paused(app.clone(), x.project_id, x.paused)) }
+        "set_project_queue" => {
+            let x = args!(a; project_id: String, max_parallel: Option<usize>, worktree_policy: Option<crate::models::WorktreePolicy>);
+            r(c::plans::set_project_queue(app.clone(), st(), x.project_id, x.max_parallel, x.worktree_policy))
+        }
         "session_merge" => { let x = args!(a; session_id: String); r(c::sessions::session_merge(st(), x.session_id).await) }
         "session_remove_worktrees" => {
             let x = args!(a; session_id: String, delete_branch: bool);

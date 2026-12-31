@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-export type LeftTool = "projects" | "chats" | "wiki";
+export type LeftTool = "projects" | "chats" | "wiki" | "plans";
 export type BottomTool = "terminal" | "services";
 
 export interface LayoutPrefs {
@@ -12,10 +12,10 @@ export interface LayoutPrefs {
   bottomHeight: number;
 }
 
-/** Top to bottom, also on the tool stripe: the wiki sits between the files and the chats. */
-export const LEFT_ORDER: LeftTool[] = ["projects", "wiki", "chats"];
+/** Top to bottom, also on the tool stripe: the wiki sits between the files and the chats, and the plans the chats leave in the queue below them. */
+export const LEFT_ORDER: LeftTool[] = ["projects", "wiki", "chats", "plans"];
 /** Height a stacked tool starts with until it is resized. */
-export const LEFT_DEFAULT_HEIGHT: Record<LeftTool, number> = { projects: 300, wiki: 220, chats: 300 };
+export const LEFT_DEFAULT_HEIGHT: Record<LeftTool, number> = { projects: 300, wiki: 220, chats: 300, plans: 260 };
 const DEFAULTS: LayoutPrefs = { leftTools: ["projects", "chats"], bottom: null, leftWidth: 300, leftHeights: {}, bottomHeight: 300 };
 
 /** Tool window visibility and sizes; starts from the project's saved layout and reports every change. */

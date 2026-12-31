@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Anchor, Badge, Button, Checkbox, Code, Group, Radio, Stack, Text, TextInput } from "@mantine/core";
-import { IconHelpCircle, IconShieldCheck, IconShieldOff } from "@tabler/icons-react";
+import { Anchor, Badge, Button, Checkbox, Code, Group, Radio, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { IconHelpCircle, IconListCheck, IconPlayerPlay, IconPlaylistAdd, IconShieldCheck, IconShieldOff } from "@tabler/icons-react";
 import { sessionAnswerApproval, updateSession } from "../../api/sessions";
 import { notifyError } from "../../hooks/notify";
 import { t } from "../../i18n";
 import type { ApprovalDecision, ApprovalRequest, Session } from "../../types";
+import { useProjectContext } from "../project/ProjectContext";
+import { Markdown } from "./Markdown";
 import { toolInfo } from "./toolKinds";
 import classes from "./sessions.module.css";
 
@@ -28,6 +30,8 @@ export function ApprovalPrompts({ session }: { session: Session }) {
       {session.approvals.map((a) =>
         a.toolName === "AskUserQuestion" ? (
           <QuestionCard key={a.id} session={session} request={a} />
+        ) : a.toolName === "ExitPlanMode" ? (
+          <PlanCard key={a.id} session={session} request={a} />
         ) : (
           <PermissionCard key={a.id} session={session} request={a} />
         ),
@@ -144,6 +148,87 @@ function PermissionCard({ session, request }: { session: Session; request: Appro
             </Button>
           </>
         )}
+      </Group>
+    </div>
+  );
+}
+
+/** A plan to approve: leave it in the queue for another chat, implement it here, or ask for changes. */
+function PlanCard({ session, request }: { session: Session; request: ApprovalRequest }) {
+  const { showPlans } = useProjectContext();
+  const [busy, setBusy] = useState(false);
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState("");
+  const plan = typeof request.input.plan === "string" ? request.input.plan : "";
+  // A chat with its own branch, or one already running a queued plan, implements it itself.
+  const canQueue = !session.planId && !session.branch && session.repoIds.length > 0 && plan.trim() !== "";
+
+  async function decide(decision: ApprovalDecision) {
+    setBusy(true);
+    await answer(session, request, decision);
+    setBusy(false);
+    if (decision.queue) showPlans();
+  }
+
+  return (
+    <div className={classes.approval} data-kind="plan">
+      <Group gap={8} wrap="nowrap" mb={6}>
+        <IconListCheck size={16} color="var(--mantine-color-teal-4)" />
+        <Text size="sm" fw={600}>
+          {t("Claude proposes this plan")}
+        </Text>
+      </Group>
+      {plan ? (
+        <div className={classes.planText}>
+          <Markdown text={plan} />
+        </div>
+      ) : (
+        <Code block className={classes.approvalTarget}>
+          {JSON.stringify(request.input, null, 2)}
+        </Code>
+      )}
+      {noting && (
+        <TextInput
+          mt={8}
+          size="xs"
+          placeholder={t("What should change in the plan?")}
+          value={note}
+          onChange={(e) => setNote(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === "Enter" && note.trim() && decide({ allow: false, message: note })}
+          autoFocus
+        />
+      )}
+      <Group gap={6} mt={10}>
+        {canQueue && (
+          <Tooltip label={t("Another chat runs it when there is room; this one stays free to plan something else")} withinPortal>
+            <Button size="compact-sm" color="teal" loading={busy} leftSection={<IconPlaylistAdd size={14} />} onClick={() => decide({ allow: true, queue: true })}>
+              {t("Add to queue")}
+            </Button>
+          </Tooltip>
+        )}
+        <Button
+          size="compact-sm"
+          variant={canQueue ? "light" : "filled"}
+          color="teal"
+          disabled={busy}
+          leftSection={<IconPlayerPlay size={13} />}
+          onClick={() => decide({ allow: true })}
+        >
+          {t("Implement here")}
+        </Button>
+        <div style={{ flex: 1 }} />
+        {noting ? (
+          <Button size="compact-sm" variant="light" color="orange" disabled={busy || !note.trim()} onClick={() => decide({ allow: false, message: note })}>
+            {t("Send changes")}
+          </Button>
+        ) : (
+          <Button size="compact-sm" variant="light" color="gray" disabled={busy} onClick={() => setNoting(true)}>
+            {t("Ask for changes")}
+          </Button>
+        )}
+        <Button size="compact-sm" variant="light" color="red" disabled={busy} onClick={() => decide({ allow: false })}>
+          {t("Discard")}
+        </Button>
       </Group>
     </div>
   );

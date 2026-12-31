@@ -123,6 +123,7 @@ export function SessionCard({ session, selected }: { session: Session; selected:
           <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
             {relativeTime(session.lastActivityAt)}
             {session.filesTouched.length > 0 && ` · ${tn(session.filesTouched.length, "{count} file", "{count} files")}`}
+            {session.planId && ` · ${t("runs a plan")}`}
           </Text>
           {session.approvals.length > 0 ? (
             <Text size="xs" c="yellow.4" truncate>

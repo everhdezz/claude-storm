@@ -70,6 +70,9 @@ pub fn create_project(app: AppHandle, store: State<Store>, name: String) -> AppR
         color: None,
         layout: Vec::new(),
         ui_state: None,
+        max_parallel: 2,
+        queue_paused: false,
+        worktree_policy: Default::default(),
     };
     let created = project.clone();
     store.write(|d| {
@@ -104,6 +107,7 @@ pub fn delete_project(app: AppHandle, store: State<Store>, id: String) -> AppRes
         if d.projects.len() == before {
             return Err(AppError::NotFound(format!("project {id}")));
         }
+        d.plans.retain(|p| p.project_id != id);
         Ok(())
     })?;
     if let Some(window) = app.get_webview_window(&project_window_label(&id)) {

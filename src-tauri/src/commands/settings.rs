@@ -183,6 +183,9 @@ pub fn set_model_enabled(app: AppHandle, store: State<Store>, id: String, enable
             if d.settings.default_model.as_deref() == Some(id.as_str()) {
                 d.settings.default_model = None;
             }
+            for account in d.accounts.iter_mut().filter(|a| a.default_model.as_deref() == Some(id.as_str())) {
+                account.default_model = None;
+            }
         }
         Ok(())
     })?;

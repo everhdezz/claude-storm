@@ -113,6 +113,33 @@ export function setLaunchAtLogin(on: boolean): Promise<ServerMode> {
   return callLocal("server_launch_at_login", { on });
 }
 
+// ---- Control MCP (assistants outside the app) ----
+
+export interface ControlMcp {
+  enabled: boolean;
+  port: number;
+  token: string | null;
+  listening: boolean;
+  error: string | null;
+  /** Tailscale addresses of this machine. */
+  addresses: string[];
+}
+
+export const DEFAULT_CONTROL_PORT = 47824;
+
+export function getControlMcp(): Promise<ControlMcp> {
+  return callLocal("control_mcp_get");
+}
+
+export function setControlMcp(enabled: boolean, port: number): Promise<ControlMcp> {
+  return callLocal("control_mcp_set", { enabled, port });
+}
+
+/** Replaces the token; assistants using the old one lose access. */
+export function newControlToken(): Promise<ControlMcp> {
+  return callLocal("control_mcp_new_token");
+}
+
 // ---- Folders of the server (remote folder picker) ----
 
 export interface DirListing {

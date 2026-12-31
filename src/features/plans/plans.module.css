@@ -1,0 +1,47 @@
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mantine-color-dimmed);
+}
+
+.card {
+  margin: 0 8px 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: default;
+}
+
+.card:hover {
+  background: var(--dh-hover);
+}
+
+.card[data-group="needsYou"],
+.card[data-group="review"] {
+  border-color: color-mix(in srgb, var(--mantine-color-yellow-5) 30%, transparent);
+}
+
+.note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.output {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.paused {
+  margin: 0 8px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mantine-color-yellow-9) 18%, transparent);
+}

@@ -54,6 +54,19 @@ export function refreshModelCatalog(projectId: string | null): Promise<void> {
   return call("refresh_model_catalog", { projectId });
 }
 
+/**
+ * Model a chat runs with when none is picked for it: the account's own, else the global default, as
+ * long as they are enabled. Null lets Claude Code decide. Same rule as `effective_model` in the backend.
+ */
+export function defaultModelFor(account: ClaudeAccount | null | undefined, settings: AppSettings): string | null {
+  const enabled = (id: string) => settings.catalog.find((m) => m.id === id)?.enabled ?? true;
+  const own = [account?.defaultModel, settings.defaultModel].find((id) => id && enabled(id));
+  if (own) return own;
+  const [first] = settings.catalog;
+  if (!first || first.enabled) return null;
+  return settings.catalog.find((m) => m.enabled)?.id ?? null;
+}
+
 /** Models offered in pickers: the enabled ones, as Select options. */
 export function modelOptions(catalog: CatalogModel[]): { value: string; label: string }[] {
   return catalog.filter((m) => m.enabled).map((m) => ({ value: m.id, label: m.label }));

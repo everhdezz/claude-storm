@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { AppSettings, ChatItem, ProcessInfo, Project, ProjectSummary, Session } from "../types";
+import type { PlanTask, AppSettings, ChatItem, ProcessInfo, Project, ProjectSummary, Session } from "../types";
 
 const wikiFolders = new Set(["Guías", "Guías/Backend"]);
 const wikiFiles = new Map<string, string>([
@@ -33,6 +33,8 @@ const projects: Project[] = [
     accountId: "a1",
     color: "#8a5cc7",
     uiState: null,
+    maxParallel: 2,
+    worktreePolicy: "auto",
     layout: [
       { kind: "group", id: "g1", name: "Backend", collapsed: false, repoIds: ["r1", "r3"] },
       { kind: "repo", repoId: "r2" },
@@ -86,7 +88,7 @@ const projects: Project[] = [
       },
     ],
   },
-  { id: "p2", name: "billing-api", accountId: null, color: null, layout: [], uiState: null, createdAt: "2026-10-01T10:00:00Z", lastOpenedAt: null, repos: [] },
+  { id: "p2", name: "billing-api", accountId: null, color: null, layout: [], uiState: null, createdAt: "2026-10-01T10:00:00Z", lastOpenedAt: null, repos: [], maxParallel: 2, worktreePolicy: "auto" },
 ];
 
 /** Builds a fixture session. */
@@ -120,6 +122,7 @@ function fixtureSession(id: string, patch: Partial<Session>): Session {
     inputTokens: 0,
     outputTokens: 0,
     backgroundTasks: [],
+    planId: null,
     ...patch,
   };
 }
@@ -131,6 +134,7 @@ const sessions: Session[] = [
     model: "opus",
     summary: "Reviewing CheckoutForm.tsx…",
     approvals: [
+      { id: "ap0", toolName: "ExitPlanMode", input: { plan: "# Coupons\n\n## Context\nCheckout has no coupons.\n\n1. Add `Coupon.php`\n2. Validate it in **checkout**\n3. Tests" }, at: new Date().toISOString() },
       { id: "ap1", toolName: "WebFetch", input: { url: "https://api.example.com/swagger/v1/swagger.json", prompt: "List the routes" }, at: new Date().toISOString() },
       {
         id: "ap2",
@@ -154,6 +158,7 @@ const sessions: Session[] = [
     pending: [
       { id: "q1", text: "Also check the phone has 10 digits", prompt: "", model: null, attachments: [], at: new Date().toISOString() },
       { id: "q2", text: "and add that case to the test", prompt: "", model: null, attachments: ["screenshot.png"], at: new Date().toISOString() },
+      { id: "q3", text: "The reports endpoint now returns `total`", prompt: "", model: null, attachments: [], at: new Date().toISOString(), from: { sessionId: "s2", title: "Reports endpoint in the API" } },
     ],
   }),
   fixtureSession("s2", {
@@ -172,6 +177,7 @@ const sessions: Session[] = [
 const history: ChatItem[] = [
   { kind: "prompt", text: "Checkout validation lets emails without a domain through. Fix it and add a test.", model: "opus", at: new Date(Date.now() - 5 * 60_000).toISOString() },
   { kind: "prompt", text: 'the API returns this payload, does it include the author? "[{\\"orderId\\":\\"525c320c-e64a-4f42-93b6-76e029fa1556\\",\\"items\\":[{\\"sku\\":\\"BK-2291-BLUE-XL\\",\\"updatedAt\\":\\"2026-09-17T17:09:10.27\\",\\"updatedBy\\":\\"f05a2e79-ad3d-4bee-95a9-eefab5ca5808\\"}]}]"', model: "opus", at: new Date(Date.now() - 4 * 60_000).toISOString() },
+  { kind: "prompt", text: "I renamed `email` to `contactEmail` in the API. Update the form if you use it.", model: "opus", at: new Date(Date.now() - 3 * 60_000).toISOString(), from: { sessionId: "s2", title: "Reports endpoint in the API" } },
   { kind: "text", text: "I'll look at the checkout form and its validation schema." },
   { kind: "toolUse", id: "k1", name: "Skill", input: { skill: "frontend-design" } },
   { kind: "toolResult", toolUseId: "k1", content: "Skill loaded", isError: false },
@@ -237,6 +243,44 @@ function simulateProcess(projectId: string, repoId: string, commandId: string, s
   return info;
 }
 
+let queuePaused = false;
+function fixturePlan(id: string, patch: Partial<PlanTask>): PlanTask {
+  return {
+    id,
+    projectId: "p1",
+    title: "Plan",
+    originSessionId: "s1",
+    sessionId: null,
+    repoIds: ["r1"],
+    files: [],
+    model: null,
+    permissionMode: "auto",
+    placeChoice: "auto",
+    place: null,
+    placeReason: null,
+    contextChoice: "auto",
+    needsConversation: false,
+    brief: null,
+    checks: [],
+    after: null,
+    status: "queued",
+    phase: null,
+    waiting: null,
+    note: null,
+    createdAt: new Date().toISOString(),
+    startedAt: null,
+    finishedAt: null,
+    ...patch,
+  };
+}
+const plans: PlanTask[] = [
+  fixturePlan("pl1", { title: "Coupons in checkout", status: "running", sessionId: "s1", place: "main", placeReason: "nobody else is editing its repos", files: [{ repoId: "r1", path: "app/Coupon.php" }] }),
+  fixturePlan("pl2", { title: "Reports endpoint in the API", status: "review", sessionId: "s2", place: "worktree", note: "There are no tests for acme-api. Claude proposed some: confirm them to use them.", checks: [{ repoId: "r1", command: "php artisan test --filter=Report", confirmed: false }] }),
+  fixturePlan("pl3", { title: "Coupon expiry emails", waiting: "It changes the same files as «Coupons in checkout»", files: [{ repoId: "r1", path: "app/Coupon.php" }], brief: "The queue worker already retries." }),
+  fixturePlan("pl4", { title: "Dark mode", repoIds: ["r2"], waiting: "Waiting for a free slot", after: "pl3" }),
+  fixturePlan("pl5", { title: "Upgrade dependencies", status: "done", place: "worktree", finishedAt: new Date().toISOString() }),
+];
+
 /** Installs Tauri IPC mocks; the window label comes from the ?window= query param. */
 export function installMocks(): void {
   const label = new URLSearchParams(window.location.search).get("window") ?? "main";
@@ -245,6 +289,18 @@ export function installMocks(): void {
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, string>;
       switch (cmd) {
+        case "remote_servers":
+          return ["connected", "disconnected"].map((state, i) => ({
+            id: `srv${i}`,
+            name: i === 0 ? "mac-mini" : "studio",
+            host: "100.64.0.2",
+            port: 47823,
+            status: { serverId: `srv${i}`, state, error: i === 0 ? null : "Could not reach the server", resync: false, info: null },
+          }));
+        case "remote_call":
+          if (a.serverId === "srv1") throw new Error("No connection with the server studio");
+          if (a.cmd === "list_projects") return projects.slice(0, 1).map((p) => ({ ...summarize(p), name: "Remote shop", isOpen: false }));
+          return null;
         case "list_projects":
           return projects.map(summarize);
         case "get_project": {
@@ -284,6 +340,10 @@ export function installMocks(): void {
               { label: "Current week (Fable)", percent: 0, resetsText: "Oct 17 at 4am (America/Chihuahua)", resetsAt: new Date(Date.now() + 63 * 3600_000).toISOString() },
             ],
           };
+        case "control_mcp_get":
+        case "control_mcp_set":
+        case "control_mcp_new_token":
+          return { enabled: (args as { enabled?: boolean }).enabled ?? true, port: 47824, token: "mock-token", listening: true, error: null, addresses: ["100.64.0.1"] };
         case "set_language":
           sessionStorage.setItem("mock-language", String(a.language));
           emit("settings-changed", { language: a.language });
@@ -319,6 +379,26 @@ export function installMocks(): void {
           if (project) project.layout = (args as { layout: Project["layout"] }).layout;
           emit("projects-changed", null);
           return null;
+        }
+        case "list_plans":
+          return { projectId: a.projectId, paused: queuePaused, plans };
+        case "plan_text":
+          return "# Plan\n\n## Context\nThe user wants this.\n\n1. Edit `a.ts`\n2. Add tests\n";
+        case "set_queue_paused":
+          queuePaused = Boolean((args as { paused: boolean }).paused);
+          emit("plans-changed", { projectId: a.projectId, paused: queuePaused, plans });
+          return null;
+        case "reorder_plans": {
+          const ids = (args as { planIds: string[] }).planIds;
+          plans.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
+          emit("plans-changed", { projectId: a.projectId, paused: queuePaused, plans: [...plans] });
+          return null;
+        }
+        case "update_plan": {
+          const plan = plans.find((p) => p.id === a.planId)!;
+          Object.assign(plan, (args as { patch: Partial<PlanTask> }).patch);
+          emit("plans-changed", { projectId: plan.projectId, paused: queuePaused, plans: [...plans] });
+          return plan;
         }
         case "list_sessions":
           return sessions;

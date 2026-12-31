@@ -167,6 +167,32 @@ fn detect_rust(dir: &Path) -> Option<Detection> {
     Some(Detection { framework: Framework::Rust, package_manager: Some("cargo".into()), port: None, commands })
 }
 
+/// Command that runs a repo's tests, when it clearly has them.
+pub fn test_command(dir: &Path, package_manager: Option<&str>) -> Option<String> {
+    let manifest = read_text(&dir.join("package.json")).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if let Some(script) = manifest.as_ref().and_then(|p| p.pointer("/scripts/test")).and_then(|s| s.as_str()) {
+        // `npm init` writes a placeholder that always fails.
+        if !script.contains("no test specified") && !script.trim().is_empty() {
+            let pm = package_manager.filter(|pm| matches!(*pm, "npm" | "pnpm" | "yarn" | "bun")).unwrap_or("npm");
+            return Some(format!("{pm} run test"));
+        }
+    }
+    let has_files = |folder: &str| fs::read_dir(dir.join(folder)).is_ok_and(|mut entries| entries.next().is_some());
+    if dir.join("artisan").is_file() && has_files("tests") {
+        return Some("php artisan test".into());
+    }
+    if dir.join("Cargo.toml").is_file() {
+        return Some("cargo test".into());
+    }
+    if dir.join("go.mod").is_file() {
+        return Some("go test ./...".into());
+    }
+    if dir.join("pytest.ini").is_file() || (python_depends_on(dir, "pytest") && has_files("tests")) {
+        return Some(format!("{}pytest", python_run(python_manager(dir))));
+    }
+    None
+}
+
 /// Detects a Go module through go.mod.
 fn detect_go(dir: &Path) -> Option<Detection> {
     if !dir.join("go.mod").is_file() {

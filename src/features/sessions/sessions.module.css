@@ -22,6 +22,29 @@
   overflow-wrap: anywhere;
 }
 
+/* Written by another chat, not by the user: on the left and without the user's blue. */
+.promptRow[data-from-chat] {
+  align-items: flex-start;
+}
+
+.promptRow[data-from-chat] .prompt {
+  background: var(--mantine-color-dark-6);
+  border-left: 3px solid var(--mantine-color-teal-6);
+}
+
+.promptFrom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 80%;
+  margin-bottom: 4px;
+  color: var(--mantine-color-teal-4);
+}
+
+.promptFrom:hover {
+  text-decoration: underline;
+}
+
 .markdown {
   min-width: 0;
   font-size: 13.5px;
@@ -391,8 +414,7 @@
   background: var(--dh-hover);
 }
 
-.sharedFile .markdownImage {
-  max-height: 280px;
+.sharedFile .markdownFrame {
   margin: 0 0 8px;
 }
 
@@ -404,6 +426,35 @@
   margin: 4px 0;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.markdownFrame {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.markdownImageButton {
+  display: inline-block;
+  max-width: 100%;
+  cursor: zoom-in;
+}
+
+/* In the chat every image takes the same height, loaded or not: the thread never moves. */
+.thread .markdownFrame {
+  display: flex;
+  align-items: center;
+  height: 220px;
+}
+
+.thread .markdownFrame .markdownImageButton {
+  display: block;
+  height: 100%;
+}
+
+.thread .markdownFrame .markdownImage {
+  height: 100%;
+  margin: 0;
+  object-fit: contain;
 }
 
 .markdownImageNote {
@@ -560,6 +611,17 @@
   background: color-mix(in srgb, var(--mantine-color-indigo-9) 18%, var(--dh-island-bg));
 }
 
+.approval[data-kind="plan"] {
+  border-color: color-mix(in srgb, var(--mantine-color-teal-5) 45%, transparent);
+  background: color-mix(in srgb, var(--mantine-color-teal-9) 12%, var(--dh-island-bg));
+}
+
+.planText {
+  max-height: min(60vh, 640px);
+  overflow: auto;
+  padding-right: 8px;
+}
+
 .approvalTarget {
   max-height: 160px;
   overflow: auto;
@@ -580,6 +642,25 @@
   min-height: 120px;
 }
 
+.zoomBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 70vh;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.zoomBox[data-zoomed] {
+  cursor: grab;
+}
+
+.zoomBox[data-zoomed]:active {
+  cursor: grabbing;
+}
+
 .attachmentImage {
   display: block;
   max-width: 100%;
@@ -594,4 +675,24 @@
   border: 0;
   border-radius: 6px;
   background: #fff;
+}
+
+.attachmentVideo {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 6px;
+  background: #000;
+}
+
+.attachmentAudio audio {
+  width: min(520px, 100%);
+}
+
+.attachmentMarkdown {
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--dh-border, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
 }

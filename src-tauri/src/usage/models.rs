@@ -51,9 +51,45 @@ pub fn fallback_catalog() -> Vec<CatalogModel> {
     .collect()
 }
 
+/// Model a turn runs with (None lets Claude Code decide). What was picked for the message or the chat
+/// always wins; the account's and the global defaults only count while they are enabled. Without any,
+/// Claude Code would use the first of its list: if the user disabled it, the first enabled one is used.
+/// Keep in sync with `defaultModelFor` in src/api/settings.ts.
+pub fn effective_model(settings: &crate::models::AppSettings, picked: Option<&str>, account_default: Option<&str>) -> Option<String> {
+    let given = |m: &&str| !m.trim().is_empty();
+    let enabled = |id: &str| !settings.disabled_models.iter().any(|d| d == id);
+    if let Some(model) = picked.filter(given) {
+        return Some(model.trim().to_string());
+    }
+    let defaults = [account_default, settings.default_model.as_deref()];
+    if let Some(model) = defaults.into_iter().flatten().filter(given).map(str::trim).find(|m| enabled(m)) {
+        return Some(model.to_string());
+    }
+    let first = settings.model_catalog.first()?;
+    if enabled(&first.id) {
+        return None;
+    }
+    settings.model_catalog.iter().find(|m| enabled(&m.id)).map(|m| m.id.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_only_count_while_enabled() {
+        let mut s = crate::models::AppSettings::default();
+        let (opus, fable, haiku) = ("claude-opus-5-5", "claude-fable-5-1", "claude-haiku-5-5");
+        assert_eq!(effective_model(&s, None, None), None);
+        s.default_model = Some(haiku.into());
+        assert_eq!(effective_model(&s, None, None).as_deref(), Some(haiku));
+        assert_eq!(effective_model(&s, None, Some(opus)).as_deref(), Some(opus));
+        s.disabled_models = vec![opus.into()];
+        assert_eq!(effective_model(&s, None, Some(opus)).as_deref(), Some(haiku));
+        assert_eq!(effective_model(&s, Some(opus), None).as_deref(), Some(opus));
+        s.default_model = None;
+        assert_eq!(effective_model(&s, None, None).as_deref(), Some(fable));
+    }
 
     #[test]
     fn parses_real_picker_and_derives_ids() {

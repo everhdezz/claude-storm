@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { AppSettings, ClaudeAccount, ProcessInfo, Project, Session } from "../../types";
+import type { AppSettings, ClaudeAccount, PlanQueue, ProcessInfo, Project, Session } from "../../types";
 import type { SettingsSection } from "../settings/SettingsModal";
 import type { ProjectUiState } from "./useUiState";
 import type { GitStatusMap } from "./useGitStatuses";
@@ -13,6 +13,10 @@ export interface ProjectContextValue {
   refreshGit: (repoId?: string) => Promise<void>;
   processes: Record<string, ProcessInfo>;
   sessions: Session[];
+  /** Approved plans waiting for (or being run by) their own chat. */
+  queue: PlanQueue;
+  /** Shows the plans tool. */
+  showPlans: () => void;
   settings: AppSettings;
   account: ClaudeAccount | null;
   openSettings: (section?: SettingsSection) => void;

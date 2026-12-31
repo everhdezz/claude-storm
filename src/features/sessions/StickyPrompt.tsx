@@ -5,6 +5,8 @@ import type { ChatItem } from "../../types";
 import classes from "./sessions.module.css";
 import { t } from "../../i18n";
 
+/** Bubbles of the user's own prompts, not those another chat sent. */
+const PROMPTS = "[data-prompt]:not([data-from-chat])";
 /** Height the sticky bar covers at the top of the thread. */
 const BAR = 44;
 
@@ -13,14 +15,14 @@ const BAR = 44;
  * that prompt is then visible, the bar shows the one before it, so repeated clicks walk back.
  */
 export function StickyPrompt({ viewport, items }: { viewport: RefObject<HTMLDivElement | null>; items: ChatItem[] }) {
-  const prompts = items.filter((i): i is Extract<ChatItem, { kind: "prompt" }> => i.kind === "prompt");
+  const prompts = items.filter((i): i is Extract<ChatItem, { kind: "prompt" }> => i.kind === "prompt" && !i.from);
   const [index, setIndex] = useState<number | null>(null);
 
   const update = useCallback(() => {
     const el = viewport.current;
     if (!el) return;
     const top = el.getBoundingClientRect().top + BAR;
-    const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-prompt]"));
+    const rows = Array.from(el.querySelectorAll<HTMLElement>(PROMPTS));
     let found: number | null = null;
     // The last prompt whose bubble is entirely above the visible area.
     rows.forEach((row, i) => {
@@ -49,7 +51,7 @@ export function StickyPrompt({ viewport, items }: { viewport: RefObject<HTMLDivE
 
   function jump() {
     const el = viewport.current;
-    const row = el?.querySelectorAll<HTMLElement>("[data-prompt]")[index!];
+    const row = el?.querySelectorAll<HTMLElement>(PROMPTS)[index!];
     if (!el || !row) return;
     const offset = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - BAR - 8;
     el.scrollTo({ top: Math.max(0, offset), behavior: "smooth" });

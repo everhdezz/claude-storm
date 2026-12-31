@@ -104,7 +104,7 @@ pub fn list_sessions(store: State<Store>, project_id: String) -> Vec<Session> {
 
 /// Creates a session; isolated sessions get one worktree + branch per repo.
 #[tauri::command]
-pub async fn create_session(app: AppHandle, store: State<'_, Store>, project_id: String, input: NewSession) -> AppResult<Session> {
+pub async fn create_session<R: tauri::Runtime>(app: AppHandle<R>, store: State<'_, Store>, project_id: String, input: NewSession) -> AppResult<Session> {
     let project = store.project(&project_id)?;
     let title = input.title.trim().chars().take(120).collect::<String>();
     if title.is_empty() {
@@ -158,6 +158,9 @@ pub async fn create_session(app: AppHandle, store: State<'_, Store>, project_id:
         input_tokens: 0,
         output_tokens: 0,
         background_tasks: Vec::new(),
+        implement_next: false,
+        plan_id: None,
+        fork_from: None,
     };
 
     // The worktrees wait for the first turn that may edit (see SessionManager::start), so chats that
@@ -201,8 +204,8 @@ pub fn session_history(store: State<Store>, session_id: String) -> AppResult<Vec
 
 /// Sends a prompt to a session (resuming its Claude conversation).
 #[tauri::command]
-pub async fn send_session_prompt(
-    app: AppHandle,
+pub async fn send_session_prompt<R: tauri::Runtime>(
+    app: AppHandle<R>,
     manager: State<'_, SessionManager>,
     session_id: String,
     prompt: String,
@@ -219,7 +222,7 @@ pub async fn send_session_prompt(
 
 /// Stops a working or queued session.
 #[tauri::command]
-pub async fn stop_session(app: AppHandle, manager: State<'_, SessionManager>, session_id: String) -> AppResult<()> {
+pub async fn stop_session<R: tauri::Runtime>(app: AppHandle<R>, manager: State<'_, SessionManager>, session_id: String) -> AppResult<()> {
     manager.stop(&app, &session_id).await
 }
 
@@ -273,6 +276,9 @@ pub fn duplicate_session(app: AppHandle, store: State<Store>, session_id: String
         input_tokens: 0,
         output_tokens: 0,
         background_tasks: Vec::new(),
+        implement_next: false,
+        plan_id: None,
+        fork_from: None,
         ..source.clone()
     };
     History::new(&store.dir()).copy(&source.id, &copy.id)?;
@@ -367,8 +373,16 @@ pub async fn delete_session(
     let session = store.session(&session_id)?;
     store.write(|d| {
         d.sessions.retain(|s| s.id != session_id);
+        // Without its chat a plan has nothing left to continue.
+        for plan in d.plans.iter_mut().filter(|p| p.session_id.as_deref() == Some(session_id.as_str())) {
+            plan.session_id = None;
+            if plan.status != crate::models::PlanStatus::Done {
+                plan.status = crate::models::PlanStatus::Cancelled;
+            }
+        }
         Ok(())
     })?;
+    crate::sessions::plans::emit(&app, &session.project_id);
     History::new(&store.dir()).remove(&session_id);
     let _ = std::fs::remove_dir_all(store.dir().join("sessions").join(&session_id));
     crate::events::emit_project(
@@ -418,8 +432,8 @@ pub fn session_remove_pending(
 
 /// Answers a permission prompt or AskUserQuestion that Claude is waiting on.
 #[tauri::command]
-pub fn session_answer_approval(
-    app: AppHandle,
+pub fn session_answer_approval<R: tauri::Runtime>(
+    app: AppHandle<R>,
     store: State<Store>,
     mcp: State<crate::mcp::McpState>,
     session_id: String,
@@ -631,11 +645,23 @@ pub async fn session_diff(store: State<'_, Store>, session_id: String) -> AppRes
     let repos = session_repos(&store, &session, &project);
     let bases = session.base_branches.clone();
     let isolated = session.mode == SessionMode::Isolated;
+    // A queued plan shows what it changed, not everything uncommitted in the main checkout.
+    let recorded: std::collections::HashMap<String, String> = {
+        let app_store = &*store;
+        repos
+            .iter()
+            .filter(|(id, ..)| !bases.contains_key(id))
+            .filter_map(|(id, _, repo, _)| Some((id.clone(), crate::sessions::plans::recorded_diff(app_store, &session, id, repo)?.ok()?)))
+            .collect()
+    };
     tauri::async_runtime::spawn_blocking(move || {
         repos
             .into_iter()
             .filter(|(_, _, _, wd)| crate::git::is_repo(wd))
             .map(|(repo_id, repo_name, _, wd)| {
+                if let Some(diff) = recorded.get(&repo_id) {
+                    return Ok(RepoDiff { repo_id, repo_name, base: tr("before the plan", "antes del plan"), diff: diff.clone() });
+                }
                 let base = if isolated { bases.get(&repo_id).cloned().unwrap_or_else(|| "HEAD".into()) } else { "HEAD".into() };
                 let diff = worktree::diff(&wd, &base)?;
                 Ok(RepoDiff { repo_id, repo_name, base, diff })

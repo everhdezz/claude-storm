@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Center, Loader, Stack, Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
-import { IconBook2, IconFolder, IconLayoutBoard, IconMessages, IconPlayerPlay, IconTerminal2 } from "@tabler/icons-react";
+import { IconBook2, IconFolder, IconLayoutBoard, IconListCheck, IconMessages, IconPlayerPlay, IconTerminal2 } from "@tabler/icons-react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { isActive } from "../../api/processes";
 import { refreshRepoFrameworks } from "../../api/repos";
@@ -14,6 +14,9 @@ import { ChatsTool } from "../chats/ChatsTool";
 import { CodeView } from "../code/CodeView";
 import { useTauriEvent } from "../../hooks/useTauriEvent";
 import { useProcesses } from "../processes/useProcesses";
+import { PlansTool } from "../plans/PlansTool";
+import { planGroup } from "../plans/groups";
+import { usePlans } from "../plans/usePlans";
 import { useSessions } from "../sessions/useSessions";
 import { SettingsModal, type SettingsSection } from "../settings/SettingsModal";
 import { useSettings } from "../settings/useSettings";
@@ -69,6 +72,7 @@ function ProjectWorkspace({ project }: { project: Project }) {
   const { processes } = useProcesses(project.id);
   const settings = useSettings();
   const sessions = useSessions(project.id, sessionId, settings.notifications);
+  const queue = usePlans(project.id, settings.notifications);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const layout = useLayoutPrefs(ui.initial.layout, (prefs) => ui.save({ layout: prefs }));
   const [selectedService, setSelectedService] = useState<string | null>(ui.initial.selectedService ?? null);
@@ -135,6 +139,7 @@ function ProjectWorkspace({ project }: { project: Project }) {
     { id: "projects", label: t("Projects"), icon: IconFolder },
     { id: "wiki", label: "Wiki", icon: IconBook2 },
     { id: "chats", label: "Chats", icon: IconMessages, badge: sessionsWorking },
+    { id: "plans", label: t("Plans"), icon: IconListCheck, badge: queue.plans.some((p) => ["needsYou", "review"].includes(planGroup(p, sessions))) },
   ];
   const bottomItems: StripeItem<BottomTool>[] = [
     { id: "terminal", label: "Terminal", icon: IconTerminal2 },
@@ -214,6 +219,8 @@ function ProjectWorkspace({ project }: { project: Project }) {
         refreshGit: git.refresh,
         processes,
         sessions,
+        queue,
+        showPlans: () => !prefs.leftTools.includes("plans") && layout.toggleLeft("plans"),
         settings,
         account,
         openSettings: (section) => setSettingsSection(section ?? "accounts"),
@@ -262,7 +269,7 @@ function ProjectWorkspace({ project }: { project: Project }) {
                   // Every tool keeps its own height except the bottom-most, which takes the rest.
                   const style = isLast ? { flex: 1, minHeight: 120 } : { height, flexShrink: 0, minHeight: 100 };
                   const island =
-                    tool === "projects" ? <ProjectsTool onMinimize={minimize} style={style} /> : tool === "chats" ? <ChatsTool onMinimize={minimize} style={style} /> : <WikiTool onMinimize={minimize} style={style} />;
+                    tool === "projects" ? <ProjectsTool onMinimize={minimize} style={style} /> : tool === "chats" ? <ChatsTool onMinimize={minimize} style={style} /> : tool === "plans" ? <PlansTool onMinimize={minimize} style={style} /> : <WikiTool onMinimize={minimize} style={style} />;
                   return (
                     <Fragment key={tool}>
                       {island}
@@ -284,7 +291,7 @@ function ProjectWorkspace({ project }: { project: Project }) {
               />
             )}
             <Island style={{ flex: 1 }}>
-              <MainTabBar tabs={tabs.tabs} active={tabs.active} project={project} sessions={sessions} dirty={dirtyCode} onActivate={tabs.activate} onClose={closeTab} />
+              <MainTabBar tabs={tabs.tabs} active={tabs.active} project={project} sessions={sessions} dirty={dirtyCode} onActivate={tabs.activate} onClose={closeTab} onMove={tabs.move} />
               {/* The chat stays mounted behind other tabs, so drafts and scroll survive switching. */}
               <div className={tabsCss.pane} style={{ display: activeTab?.kind === "chat" ? undefined : "none" }}>
                 <Outlet />

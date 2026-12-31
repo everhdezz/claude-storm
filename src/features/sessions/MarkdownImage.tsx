@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useState, type AnchorHTMLAttributes, type ImgHTMLAttributes } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ImgHTMLAttributes, type RefObject } from "react";
 import { Loader, Text, UnstyledButton } from "@mantine/core";
-import { IconPhotoOff } from "@tabler/icons-react";
+import { IconPhoto, IconPhotoOff } from "@tabler/icons-react";
 import { defaultUrlTransform } from "react-markdown";
 import { attachmentBytes, type AttachmentRef } from "../../api/sessions";
-import { AttachmentViewer } from "./AttachmentViewer";
+import { useOpenAttachment } from "./openAttachment";
 import classes from "./sessions.module.css";
 import { t } from "../../i18n";
 
@@ -61,7 +61,7 @@ function isFileLink(href: string): boolean {
 /** Links in Claude's Markdown: file paths open the viewer (where they can be downloaded); the rest stay links. */
 export function MarkdownLink({ href, children, node: _node, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { node?: unknown }) {
   const sessionId = useContext(MarkdownSession);
-  const [viewing, setViewing] = useState(false);
+  const openAttachment = useOpenAttachment();
   const raw = href ?? "";
   const ref = isFileLink(raw) ? fileRef(raw, sessionId) : null;
   if (!ref) {
@@ -72,25 +72,44 @@ export function MarkdownLink({ href, children, node: _node, ...rest }: AnchorHTM
     );
   }
   return (
-    <>
-      <a
-        href={raw}
-        title={t("View attachment")}
-        onClick={(e) => {
-          e.preventDefault();
-          setViewing(true);
-        }}
-      >
-        {children}
-      </a>
-      {viewing && <AttachmentViewer attachment={ref} onClose={() => setViewing(false)} />}
-    </>
+    <a
+      href={raw}
+      title={t("View attachment")}
+      onClick={(e) => {
+        e.preventDefault();
+        openAttachment(ref);
+      }}
+    >
+      {children}
+    </a>
   );
+}
+
+/** How far from the visible part of the chat an image starts loading. */
+const LOAD_MARGIN = "300px 0px";
+
+/** True from the moment the element first comes near the visible part of its scroll area. */
+function useNearView(target: RefObject<HTMLElement | null>): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = target.current;
+    if (!el || near) return;
+    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), {
+      // The margin only counts for the scroll area itself, so it must be the root.
+      root: el.closest(".mantine-ScrollArea-viewport"),
+      rootMargin: LOAD_MARGIN,
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [target, near]);
+  return near;
 }
 
 /**
  * An image in Claude's Markdown. Web images load directly; files (local paths, also on a remote
- * server) are read through the attachments API and shown from memory. Clicking opens the viewer.
+ * server) are read through the attachments API and shown from memory. Nothing is read until the
+ * image is about to be seen, and in the chat its frame has a fixed height (see `.markdownFrame`), so
+ * the thread never moves. Clicking a file opens the viewer.
  */
 export function MarkdownImage({ src, alt, file }: ImgHTMLAttributes<HTMLImageElement> & { file?: AttachmentRef }) {
   const sessionId = useContext(MarkdownSession);
@@ -99,7 +118,9 @@ export function MarkdownImage({ src, alt, file }: ImgHTMLAttributes<HTMLImageEle
   const ref = file ?? (web || !raw ? null : fileRef(raw, sessionId));
   const refKey = ref ? JSON.stringify(ref) : "";
   const [state, setState] = useState<{ url: string } | "loading" | "error">(web ? { url: raw } : "loading");
-  const [viewing, setViewing] = useState(false);
+  const openAttachment = useOpenAttachment();
+  const frame = useRef<HTMLSpanElement>(null);
+  const near = useNearView(frame);
 
   useEffect(() => {
     if (web) {
@@ -110,9 +131,10 @@ export function MarkdownImage({ src, alt, file }: ImgHTMLAttributes<HTMLImageEle
       setState("error");
       return;
     }
+    setState("loading");
+    if (!near) return;
     let url: string | null = null;
     let cancelled = false;
-    setState("loading");
     const ext = raw.split(/[?#]/)[0]?.split(".").pop()?.toLowerCase() ?? "";
     attachmentBytes(ref)
       .then((buffer) => {
@@ -126,17 +148,13 @@ export function MarkdownImage({ src, alt, file }: ImgHTMLAttributes<HTMLImageEle
       if (url) URL.revokeObjectURL(url);
     };
     // refKey stands for ref, which is rebuilt on every render.
-  }, [raw, web, refKey, sessionId]);
+  }, [raw, web, refKey, sessionId, near]);
 
+  let content;
   if (state === "loading") {
-    return (
-      <span className={classes.markdownImageNote}>
-        <Loader size={10} />
-      </span>
-    );
-  }
-  if (state === "error") {
-    return (
+    content = <span className={classes.markdownImageNote}>{near ? <Loader size={10} /> : <IconPhoto size={13} />}</span>;
+  } else if (state === "error") {
+    content = (
       <span className={classes.markdownImageNote} title={raw}>
         <IconPhotoOff size={13} />
         <Text span size="xs">
@@ -144,14 +162,18 @@ export function MarkdownImage({ src, alt, file }: ImgHTMLAttributes<HTMLImageEle
         </Text>
       </span>
     );
-  }
-  if (web) return <img src={state.url} alt={alt ?? ""} className={classes.markdownImage} />;
-  return (
-    <>
-      <UnstyledButton component="span" onClick={() => setViewing(true)} title={t("View attachment")} style={{ display: "inline-block", cursor: "zoom-in" }}>
+  } else if (web || !ref) {
+    content = <img src={state.url} alt={alt ?? ""} loading="lazy" className={classes.markdownImage} />;
+  } else {
+    content = (
+      <UnstyledButton component="span" className={classes.markdownImageButton} onClick={() => openAttachment(ref)} title={t("View attachment")}>
         <img src={state.url} alt={alt ?? ""} className={classes.markdownImage} />
       </UnstyledButton>
-      <AttachmentViewer attachment={viewing ? ref : null} onClose={() => setViewing(false)} />
-    </>
+    );
+  }
+  return (
+    <span ref={frame} className={classes.markdownFrame}>
+      {content}
+    </span>
   );
 }

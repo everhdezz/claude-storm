@@ -2,7 +2,9 @@ import { projectHomeDir } from "../../utils/machine";
 import { useEffect, useRef, useState } from "react";
 import { ActionIcon, Menu, Text, Tooltip } from "@mantine/core";
 import { IconChevronDown, IconPlus, IconX } from "@tabler/icons-react";
+import { arrayMove } from "@dnd-kit/sortable";
 import { Island } from "../../components/ide/Island";
+import { SortableStrip, useSortableItem } from "../../components/SortableStrip";
 import { useProjectContext } from "../project/ProjectContext";
 import { XtermView } from "./XtermView";
 import classes from "./terminal.module.css";
@@ -29,6 +31,37 @@ interface TerminalToolProps {
 }
 
 let counter = 0;
+
+/** One terminal tab; it can be dragged to reorder the tabs. */
+function TerminalTabItem({ id, title, active, onActivate, onClose }: { id: string; title: string; active: boolean; onActivate: () => void; onClose: () => void }) {
+  const { ref, style, attributes, listeners, dragging } = useSortableItem(id);
+  return (
+    <div
+      ref={ref}
+      {...attributes}
+      {...listeners}
+      style={style}
+      className={classes.tab}
+      data-active={active || undefined}
+      data-dragging={dragging || undefined}
+      onClick={onActivate}
+      onAuxClick={(e) => e.button === 1 && onClose()}
+    >
+      <Text size="xs" truncate maw={160}>
+        {title}
+      </Text>
+      <IconX
+        size={12}
+        className={classes.tabClose}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      />
+    </div>
+  );
+}
 
 /** Tabbed terminal tool window; shells stay alive while the island is hidden. */
 export function TerminalTool({ visible, request, saved, onTabsChange, style, onMinimize }: TerminalToolProps) {
@@ -82,21 +115,11 @@ export function TerminalTool({ visible, request, saved, onTabsChange, style, onM
 
   const tabStrip = (
     <div className={classes.tabs}>
-      {tabs.map((t) => (
-        <div key={t.key} className={classes.tab} data-active={t.key === active || undefined} onClick={() => setActive(t.key)}>
-          <Text size="xs" truncate maw={160}>
-            {t.title}
-          </Text>
-          <IconX
-            size={12}
-            className={classes.tabClose}
-            onClick={(e) => {
-              e.stopPropagation();
-              close(t.key);
-            }}
-          />
-        </div>
-      ))}
+      <SortableStrip ids={tabs.map((t) => t.key)} onMove={(from, to) => setTabs((prev) => arrayMove(prev, from, to))}>
+        {tabs.map((t) => (
+          <TerminalTabItem key={t.key} id={t.key} title={t.title} active={t.key === active} onActivate={() => setActive(t.key)} onClose={() => close(t.key)} />
+        ))}
+      </SortableStrip>
     </div>
   );
 

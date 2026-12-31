@@ -3,10 +3,11 @@ import { ActionIcon, Badge, Group, Menu, ScrollArea, Text, TextInput, Tooltip, U
 import { IconChevronDown, IconFolders, IconSearch, IconServer, IconSettings } from "@tabler/icons-react";
 import { currentServerId } from "../../api/tauri";
 import { useServerStatus } from "../remote/useRemoteStatus";
-import { focusWelcomeWindow, listProjects, openProjectWindow } from "../../api/projects";
+import { focusWelcomeWindow, openProjectWindowOn } from "../../api/projects";
 import { notifyError } from "../../hooks/notify";
-import type { ProjectSummary } from "../../types";
 import { ProjectAvatar } from "../welcome/ProjectAvatar";
+import { ProjectGroupHeader } from "../welcome/ProjectGroupHeader";
+import { filterGroups, flattenGroups, useAllProjects, type LocatedProject } from "../welcome/useProjects";
 import { KeepAwakeButton } from "./KeepAwakeButton";
 import classes from "./titlebar.module.css";
 import { t } from "../../i18n";
@@ -23,23 +24,22 @@ interface ProjectTitleBarProps {
 }
 
 export function ProjectTitleBar({ projectId, projectName, color, onSettings, onSearch }: ProjectTitleBarProps) {
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    if (menuOpen) listProjects().then(setProjects).catch(() => setProjects([]));
-    else setQuery("");
+    if (!menuOpen) setQuery("");
   }, [menuOpen]);
 
-  const needle = query.trim().toLowerCase();
-  const visible = projects.filter(
-    (p) => p.name.toLowerCase().includes(needle) || (p.rootHint ?? "").toLowerCase().includes(needle),
-  );
+  const all = useAllProjects(menuOpen);
+  const hasServers = all.length > 1;
+  const groups = filterGroups(all, query);
+  const visible = flattenGroups(groups);
+  const isCurrent = (v: LocatedProject) => v.serverId === currentServerId() && v.project.id === projectId;
 
-  async function open(id: string) {
+  async function open({ serverId, project }: LocatedProject) {
     try {
-      await openProjectWindow(id, projects.find((p) => p.id === id)?.name);
+      await openProjectWindowOn(serverId, project.id, project.name);
     } catch (err) {
       notifyError(err, t("Could not open the project"));
     }
@@ -86,37 +86,51 @@ export function ProjectTitleBar({ projectId, projectName, color, onSettings, onS
             onKeyDown={(e) => {
               // Arrow keys fall through to the menu, which moves focus to the first item.
               if (e.key !== "Enter") return;
-              const first = visible.find((p) => p.id !== projectId);
+              const first = visible.find((v) => !isCurrent(v));
               if (first) {
                 setMenuOpen(false);
-                void open(first.id);
+                void open(first);
               }
             }}
           />
-          <Menu.Label>{t("Recent projects")}</Menu.Label>
+          {!hasServers && <Menu.Label>{t("Recent projects")}</Menu.Label>}
           <ScrollArea.Autosize mah={380} type="auto">
-            {visible.length === 0 && (
+            {visible.length === 0 && query.trim() && (
               <Text size="xs" c="dimmed" px="sm" py={6}>
                 {t("No projects match “{query}”.", { query: query.trim() })}
               </Text>
             )}
-            {visible.map((p) => (
-              <Menu.Item
-                key={p.id}
-                disabled={p.id === projectId}
-                leftSection={<ProjectAvatar name={p.name} size={18} />}
-                rightSection={p.isOpen && p.id !== projectId ? <Text size="xs" c="dimmed">{t("open")}</Text> : undefined}
-                onClick={() => open(p.id)}
-              >
-                <Text size="sm" truncate>
-                  {p.name}
-                </Text>
-                {p.rootHint && (
-                  <Text size="xs" c="dimmed" truncate title={p.rootHint}>
-                    {p.rootHint}
+            {groups.map((group) => (
+              <div key={group.key}>
+                {hasServers && (group.projects.length > 0 || !query.trim()) && <ProjectGroupHeader group={group} />}
+                {hasServers && group.projects.length === 0 && !query.trim() && (
+                  <Text size="xs" c="dimmed" px="sm" py={6}>
+                    {group.loading ? t("Loading…") : (group.error ?? t("No projects here yet"))}
                   </Text>
                 )}
-              </Menu.Item>
+                {group.projects.map((p) => {
+                  const item = { serverId: group.server?.id ?? null, project: p };
+                  const current = isCurrent(item);
+                  return (
+                    <Menu.Item
+                      key={p.id}
+                      disabled={current}
+                      leftSection={<ProjectAvatar name={p.name} size={18} />}
+                      rightSection={p.isOpen && !current ? <Text size="xs" c="dimmed">{t("open")}</Text> : undefined}
+                      onClick={() => open(item)}
+                    >
+                      <Text size="sm" truncate>
+                        {p.name}
+                      </Text>
+                      {p.rootHint && (
+                        <Text size="xs" c="dimmed" truncate title={p.rootHint}>
+                          {p.rootHint}
+                        </Text>
+                      )}
+                    </Menu.Item>
+                  );
+                })}
+              </div>
             ))}
           </ScrollArea.Autosize>
           <Menu.Divider />

@@ -1,5 +1,6 @@
 import {
   IconFileText,
+  IconMessages,
   IconPencil,
   IconPlugConnected,
   IconRobot,
@@ -37,6 +38,13 @@ function serverName(raw: string): string {
   return raw.replace(/^claude_ai_/, "").replace(/_/g, " ");
 }
 
+/** ClaudeStorm's own tools to coordinate with the other chats of the project. */
+const CHAT_TOOLS: Record<string, string> = {
+  mcp__ClaudeStorm__chats_list: t("List chats"),
+  mcp__ClaudeStorm__chat_read: t("Read another chat"),
+  mcp__ClaudeStorm__chat_send: t("Message to another chat"),
+};
+
 /** Classifies a tool call so skills, MCP servers and subagents stand out from file/shell tools. */
 export function toolInfo(use: ToolUse): ToolInfo {
   const input = (use.input ?? {}) as Record<string, unknown>;
@@ -44,6 +52,8 @@ export function toolInfo(use: ToolUse): ToolInfo {
   if (name === "Skill") {
     return { kind: "skill", label: String(input.skill ?? input.name ?? "skill"), icon: IconSparkles };
   }
+  const chatTool = CHAT_TOOLS[name];
+  if (chatTool) return { kind: "mcp", label: chatTool, icon: IconMessages };
   if (name.startsWith("mcp__")) {
     const [, server = "", ...rest] = name.split("__");
     return { kind: "mcp", label: `${serverName(server)} · ${rest.join("__") || "?"}`, icon: IconPlugConnected };
