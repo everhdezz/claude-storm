@@ -171,6 +171,15 @@ const sessions: Session[] = [
     filesTouched: ["a", "b", "c"],
     lastActivityAt: new Date(Date.now() - 40 * 60_000).toISOString(),
   }),
+  fixtureSession("s4", {
+    title: "Coupons in checkout",
+    status: "working",
+    planId: "pl1",
+    approvals: [
+      { id: "ap4", toolName: "AskUserQuestion", input: { questions: [{ question: "What is the highest discount?", header: "Coupons", options: [{ label: "50%" }, { label: "100%" }] }] }, at: new Date().toISOString() },
+    ],
+  }),
+  fixtureSession("s5", { title: "Reports endpoint in the API", status: "done", mode: "isolated", branch: "reports-d4e5f6", baseBranches: { r1: "main" }, repoIds: ["r1"], planId: "pl2" }),
   fixtureSession("s3", { title: "How does login work?", status: "waiting", model: "haiku", summary: "Login uses Sanctum with…" }),
 ];
 
@@ -192,6 +201,8 @@ const history: ChatItem[] = [
   { kind: "toolUse", id: "t3", name: "Bash", input: { command: "pnpm vitest run checkout" } },
   { kind: "toolResult", toolUseId: "t3", content: " ✓ checkout.test.ts (4 tests) 212ms\n Test Files  1 passed (1)", isError: false },
   { kind: "text", text: "Done. I changed the rule to `z.string().email()` and added a test:\n\n- rejects `jane@`\n- accepts `jane@mail.com`" },
+  { kind: "plan", planId: "pl1", title: "Coupons in checkout" },
+  { kind: "plan", planId: "gone", title: "An old plan" },
   { kind: "result", ok: true, text: "", costUsd: 0.0412, durationMs: 48200, turns: 6, inputTokens: 184300, outputTokens: 2140 },
 ];
 
@@ -274,8 +285,8 @@ function fixturePlan(id: string, patch: Partial<PlanTask>): PlanTask {
   };
 }
 const plans: PlanTask[] = [
-  fixturePlan("pl1", { title: "Coupons in checkout", status: "running", sessionId: "s1", place: "main", placeReason: "nobody else is editing its repos", files: [{ repoId: "r1", path: "app/Coupon.php" }] }),
-  fixturePlan("pl2", { title: "Reports endpoint in the API", status: "review", sessionId: "s2", place: "worktree", note: "There are no tests for acme-api. Claude proposed some: confirm them to use them.", checks: [{ repoId: "r1", command: "php artisan test --filter=Report", confirmed: false }] }),
+  fixturePlan("pl1", { title: "Coupons in checkout", status: "running", sessionId: "s4", place: "main", placeReason: "nobody else is editing its repos", files: [{ repoId: "r1", path: "app/Coupon.php" }] }),
+  fixturePlan("pl2", { title: "Reports endpoint in the API", status: "review", sessionId: "s5", place: "worktree", note: "There are no tests for acme-api. Claude proposed some: confirm them to use them.", checks: [{ repoId: "r1", command: "php artisan test --filter=Report", confirmed: false }] }),
   fixturePlan("pl3", { title: "Coupon expiry emails", waiting: "It changes the same files as «Coupons in checkout»", files: [{ repoId: "r1", path: "app/Coupon.php" }], brief: "The queue worker already retries." }),
   fixturePlan("pl4", { title: "Dark mode", repoIds: ["r2"], waiting: "Waiting for a free slot", after: "pl3" }),
   fixturePlan("pl5", { title: "Upgrade dependencies", status: "done", place: "worktree", finishedAt: new Date().toISOString() }),
@@ -431,6 +442,12 @@ export function installMocks(): void {
           if (patch.title) session.title = patch.title;
           emit("session-changed", { ...session });
           return session;
+        }
+        case "send_to_plan": {
+          const plan = plans.find((p) => p.id === a.planId)!;
+          console.info("send_to_plan", plan.title, a.prompt);
+          emit("session-item", { sessionId: plan.originSessionId, item: { kind: "notice", level: "info", text: `To «${plan.title}»: ${a.prompt}` } });
+          return null;
         }
         case "send_session_prompt":
           return sessions.find((s) => s.id === a.sessionId) ?? null;

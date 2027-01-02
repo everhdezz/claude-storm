@@ -19,6 +19,9 @@ export interface ProjectUiState {
   code?: CodeUiState;
   tabs?: TabsUiState;
   search?: SearchUiState;
+  /** Plan open inside each chat. */
+  openPlans?: Record<string, string>;
+  planWidth?: number;
 }
 
 const DEBOUNCE_MS = 400;

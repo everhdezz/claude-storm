@@ -207,6 +207,10 @@ pub async fn call(app: &AppHandle, ctx: &ConnCtx, cmd: &str, args: Value) -> Res
         "update_plan" => { let x = args!(a; plan_id: String, patch: c::plans::PlanPatch); r(c::plans::update_plan(app.clone(), st(), x.plan_id, x.patch)) }
         "reorder_plans" => { let x = args!(a; project_id: String, plan_ids: Vec<String>); r(c::plans::reorder_plans(app.clone(), st(), x.project_id, x.plan_ids)) }
         "plan_action" => { let x = args!(a; plan_id: String, action: c::plans::PlanAction); r(c::plans::plan_action(app.clone(), x.plan_id, x.action).await) }
+        "send_to_plan" => {
+            let x = args!(a; plan_id: String, prompt: String, attachments: Vec<String>);
+            r(c::plans::send_to_plan(app.clone(), x.plan_id, x.prompt, x.attachments).await)
+        }
         "set_queue_paused" => { let x = args!(a; project_id: String, paused: bool); r(c::plans::set_queue_paused(app.clone(), x.project_id, x.paused)) }
         "set_project_queue" => {
             let x = args!(a; project_id: String, max_parallel: Option<usize>, worktree_policy: Option<crate::models::WorktreePolicy>);

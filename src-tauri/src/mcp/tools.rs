@@ -270,6 +270,8 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, session_id: &str, name: &str, 
         "chats_list" | "chat_read" | "chat_send" => super::chat_tools::call(app, &session, &project, name, args),
         "plan_handoff" => plans::handoff(app, &session, &project, args),
         "plan_report" => plans::report(app, &session, args),
+        "plans_list" => Ok(plans::list_own(&store, &session)),
+        "plan_send" => plans::send_own(app, &session, args).await,
         APPROVAL_TOOL => approval(app, &session, args).await,
         _ => Err(AppError::msg(format!("Unknown tool {name}"))),
     }
@@ -322,7 +324,7 @@ async fn approval<R: Runtime>(app: &AppHandle<R>, session: &Session, args: &Valu
     }
     // Talking to the other chats changes no code. Plan mode asks even for pre-approved tools, and a
     // consult chat must be able to coordinate before it edits.
-    let is_chat_tool = tool_name.strip_prefix("mcp__ClaudeStorm__").is_some_and(|t| matches!(t, "chats_list" | "chat_read" | "chat_send"));
+    let is_chat_tool = tool_name.strip_prefix("mcp__ClaudeStorm__").is_some_and(|t| matches!(t, "chats_list" | "chat_read" | "chat_send" | "plans_list" | "plan_send"));
     if is_chat_tool || (!is_question && is_allowed(&session.allowed_tools, &rule)) {
         return Ok(allow(input));
     }
@@ -382,17 +384,17 @@ fn implement_next<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AppResult
 /// Queues the plan for another chat and asks this one, which still has it all in context, to hand it over.
 fn queue_plan<R: Runtime>(app: &AppHandle<R>, session: &Session, input: &Value) -> AppResult<String> {
     let task = plans::enqueue(app, session, input)?;
-    let text = format!("{} «{}».", tr("Plan queued:", "Plan encolado:"), task.title);
-    app.state::<SessionManager>().record(app, session, vec![ChatItem::Notice { level: "info".into(), text }]);
+    app.state::<SessionManager>().record(app, session, vec![ChatItem::Plan { plan_id: task.id.clone(), title: task.title.clone() }]);
     let project = app.state::<Store>().project(&session.project_id)?;
     let repos: Vec<&str> = project.repos.iter().map(|r| r.name.as_str()).collect();
     let message = format!(
-        "The user approved the plan and queued it (plan id {}): another chat will implement it, so do not implement it, now or later. \
+        "The user approved the plan and queued it (plan id {}): another Claude will implement it next to this chat, so do not implement it, now or later. \
          Now call the ClaudeStorm tool plan_handoff once, then end your turn with one short line. Its arguments: \
          plan (that id), repos (names of the only repos it changes, among: {}), files ([{{repo, path}}] it changes or creates), \
          checks ([{{repo, command}}] tests that already exist and prove it), brief (what you learned that the plan does not say) and \
          needs_conversation (true only if plan and brief are not enough). \
-         You are still planning: the user may ask you for something else here.",
+         You are still planning: the user may ask you for something else here. If they ask how a plan is going, look with plans_list; \
+         if they want to change or add something to one, pass it on with plan_send instead of implementing it or planning it again.",
         task.id,
         repos.join(", ")
     );

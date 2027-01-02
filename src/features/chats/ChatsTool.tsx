@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { ActionIcon, Button, CloseButton, ScrollArea, Switch, Text, TextInput, Tooltip } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { IconArchive, IconPlus, IconSearch } from "@tabler/icons-react";
@@ -6,26 +6,35 @@ import { archiveIdleSessions, isBusy } from "../../api/sessions";
 import { Island } from "../../components/ide/Island";
 import { notifyError, notifySuccess } from "../../hooks/notify";
 import { useProjectContext } from "../project/ProjectContext";
+import type { Session } from "../../types";
+import { isOpenPlan, ownerOf, plansOf } from "../plans/groups";
+import { PlanRows } from "../plans/PlanRows";
 import { SessionCard } from "../sessions/SessionCard";
 import { t, tn } from "../../i18n";
 
 /** Left tool window with the project's parallel Claude sessions. */
 export function ChatsTool({ style, onMinimize }: { style?: React.CSSProperties; onMinimize?: () => void }) {
-  const { project, sessions, ui, openChat, closeChat, activeTab } = useProjectContext();
+  const { project, sessions, queue, openPlans, ui, openChat, closeChat, activeTab } = useProjectContext();
   const openSessionId = activeTab?.kind === "chat" ? activeTab.sessionId : null;
   const [showArchived, setShowArchived] = useState(ui.initial.showArchived ?? false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+  const matches = (s: Session | undefined) => [s?.title, s?.description, s?.summary, s?.branch].some((field) => field?.toLowerCase().includes(needle));
+  // The chats that run plans are listed as plans, under the chat they belong to.
   const visible = sessions.filter(
     (s) =>
+      !ownerOf(s, sessions, queue.plans) &&
       s.archived === showArchived &&
       (!needle ||
-        [s.title, s.description, s.summary, s.branch].some((field) => field?.toLowerCase().includes(needle))),
+        matches(s) ||
+        plansOf(s.id, queue.plans).some((p) => p.title.toLowerCase().includes(needle) || matches(sessions.find((r) => r.id === p.sessionId)))),
   );
   const working = sessions.filter((s) => s.status === "working").length;
   const queued = sessions.filter((s) => s.status === "queued").length;
-  const idle = sessions.filter((s) => !s.archived && !isBusy(s) && s.approvals.length === 0);
+  const busyWithPlans = (s: Session) => queue.plans.some((p) => isOpenPlan(p) && (p.originSessionId === s.id || p.sessionId === s.id));
+  const idle = sessions.filter((s) => !s.archived && !isBusy(s) && s.approvals.length === 0 && !busyWithPlans(s));
+  const idleChats = idle.filter((s) => !ownerOf(s, sessions, queue.plans)).length;
 
   /** Opens the empty "Chatea con la IA" home in a tab; the first prompt there creates the session. */
   function newSession() {
@@ -39,7 +48,8 @@ export function ChatsTool({ style, onMinimize }: { style?: React.CSSProperties; 
       centered: true,
       children: (
         <Text size="sm">
-          {tn(idle.length, "{count} chat that is not running is archived.", "{count} chats that are not running are archived.")}{" "}
+          {tn(idleChats, "{count} chat that is not running is archived.", "{count} chats that are not running are archived.")}{" "}
+          {t("Chats with unfinished plans stay.")}{" "}
           {t("Worktrees without changes are deleted with their branch; those with changes are kept.")}
         </Text>
       ),
@@ -48,7 +58,8 @@ export function ChatsTool({ style, onMinimize }: { style?: React.CSSProperties; 
         archiveIdleSessions(project.id)
           .then((count) => {
             for (const s of idle) closeChat(s.id);
-            notifySuccess(tn(count, "{count} chat archived", "{count} chats archived"));
+            const archived = Math.min(count, idleChats);
+            notifySuccess(tn(archived, "{count} chat archived", "{count} chats archived"));
           })
           .catch((e) => notifyError(e));
       },
@@ -131,7 +142,12 @@ export function ChatsTool({ style, onMinimize }: { style?: React.CSSProperties; 
                 ? t("No archived sessions.") : t("No sessions yet. Write in “Chat with AI” or create a new one.")}
           </Text>
         ) : (
-          visible.map((s) => <SessionCard key={s.id} session={s} selected={s.id === openSessionId} />)
+          visible.map((s) => (
+            <Fragment key={s.id}>
+              <SessionCard session={s} selected={s.id === openSessionId} />
+              <PlanRows plans={plansOf(s.id, queue.plans)} openId={s.id === openSessionId ? (openPlans[s.id] ?? null) : null} />
+            </Fragment>
+          ))
         )}
       </ScrollArea>
       <div style={{ padding: "6px 12px 10px" }}>

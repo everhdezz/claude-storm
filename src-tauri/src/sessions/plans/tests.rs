@@ -358,6 +358,106 @@ async fn a_chat_hands_its_plan_over_and_stays_planning() {
 }
 
 #[tokio::test]
+async fn a_message_reaches_a_plan_wherever_it_is() {
+    let (app, main, _) = finished_plan("message", None, false, 0);
+    let store = app.state::<Store>();
+    let session = store.update_session(&store.read(|d| d.sessions[0].id.clone()), |s| s.status = SessionStatus::Working).unwrap();
+    let origin = Session { id: "origin".into(), plan_id: None, status: SessionStatus::Done, mode: SessionMode::Consult, ..session.clone() };
+    store
+        .write(|d| {
+            d.sessions.push(origin.clone());
+            d.plans[0].origin_session_id = "origin".into();
+            d.plans.push(task("waiting", &origin));
+            d.plans.push(PlanTask { status: PlanStatus::Cancelled, ..task("gone", &origin) });
+            d.projects[0].queue_paused = true;
+            Ok(())
+        })
+        .unwrap();
+    write_text(&store, "waiting", "# Uno\nHaz algo").unwrap();
+    // In the queue: it becomes part of the plan, with its files and attachments.
+    let note = main.join("note.md");
+    std::fs::write(&note, "x").unwrap();
+    message(app.handle(), "waiting", "Cambia también b.txt".into(), vec![note.to_string_lossy().into()], None).await.unwrap();
+    let markdown = text(&store, "waiting").unwrap();
+    assert!(markdown.starts_with("# Uno") && markdown.contains("también b.txt") && markdown.contains("note.md"), "{markdown}");
+    assert_eq!(plan(&store, "waiting").unwrap().files[0].path, "b.txt");
+    // Running: its chat gets it, and the one that planned it keeps a trace.
+    message(app.handle(), "x", "Usa azul".into(), vec![], None).await.unwrap();
+    let pending = store.session(&session.id).unwrap().pending;
+    assert!(pending[0].text == "Usa azul" && pending[0].prompt.contains("plan_report") && pending[0].from.is_none());
+    let trace = History::new(&store.dir()).read("origin").unwrap();
+    assert_eq!(trace.iter().filter(|i| matches!(i, ChatItem::Notice { text, .. } if text.contains("Plan x") || text.contains("Plan waiting"))).count(), 2);
+    assert!(store.read(|d| holds_open_plan(d, "origin") && holds_open_plan(d, &session.id) && !holds_open_plan(d, "gone")));
+    assert!(message(app.handle(), "gone", "hola".into(), vec![], None).await.is_err());
+    // Claude passes messages on only to the plans of its own chat.
+    send_own(app.handle(), &origin, &json!({ "plan": "x", "message": "Y grande" })).await.unwrap();
+    assert_eq!(store.session(&session.id).unwrap().pending[1].from.as_ref().unwrap().session_id, "origin");
+    assert!(send_own(app.handle(), &session, &json!({ "plan": "x", "message": "no" })).await.is_err());
+    assert!(list_own(&store, &origin).contains("Plan waiting") && !list_own(&store, &session).contains("Plan x"));
+    // A finished one is not reopened over someone else's work in the same folder.
+    store
+        .write(|d| {
+            d.plans[0].status = PlanStatus::Done;
+            d.sessions.push(Session { id: "busy".into(), plan_id: None, mode: SessionMode::Direct, ..session.clone() });
+            Ok(())
+        })
+        .unwrap();
+    assert!(message(app.handle(), "x", "Otra cosa".into(), vec![], None).await.is_err());
+    store.update_session("busy", |s| s.status = SessionStatus::Done).unwrap();
+    let before = plan(&store, "x").unwrap().snapshots;
+    message(app.handle(), "x", "Otra cosa".into(), vec![], None).await.unwrap();
+    assert_eq!(plan(&store, "x").unwrap().previous_snapshots, before);
+}
+
+#[tokio::test]
+async fn a_question_leaves_a_plan_as_it_was() {
+    let (app, main, work) = finished_plan("question", Some("grep -q two a.txt"), true, 0);
+    let store = app.state::<Store>();
+    let id = store.read(|d| d.sessions[0].id.clone());
+    let turn = || turn_started(app.handle(), &store.session(&id).unwrap());
+    for status in [PlanStatus::Review, PlanStatus::NeedsYou] {
+        update(app.handle(), "x", |p| { p.status = status; p.note = Some("why".into()); }).unwrap();
+        turn();
+        assert_eq!(plan(&store, "x").unwrap().status, PlanStatus::Running);
+        turn_ended(app.handle(), &id, Outcome::Finished);
+        let after = plan(&store, "x").unwrap();
+        assert_eq!((after.status, after.note.as_deref()), (status, Some("why")));
+    }
+    // If it edited something, it has to report it again.
+    turn();
+    turn_edited(app.handle(), &id);
+    turn_ended(app.handle(), &id, Outcome::Finished);
+    assert_eq!(plan(&store, "x").unwrap().status, PlanStatus::NeedsYou);
+    // Merged: the worktree made for the question goes away, unless something changed in it.
+    update(app.handle(), "x", |p| p.status = PlanStatus::Done).unwrap();
+    std::fs::write(work.join("a.txt"), "changed").unwrap();
+    turn();
+    turn_ended(app.handle(), &id, Outcome::Finished);
+    assert!(plan(&store, "x").unwrap().status == PlanStatus::NeedsYou && work.exists());
+    run_git(&work, &["checkout", "-q", "."]).unwrap();
+    update(app.handle(), "x", |p| p.status = PlanStatus::Done).unwrap();
+    turn();
+    turn_ended(app.handle(), &id, Outcome::Finished);
+    assert!(plan(&store, "x").unwrap().status == PlanStatus::Done && !work.exists());
+    assert_eq!(store.session(&id).unwrap().branch, None);
+    assert!(main.exists());
+}
+
+#[tokio::test]
+async fn a_question_during_the_tests_runs_them_again() {
+    let (app, main, work) = finished_plan("recheck", Some("grep -q two a.txt"), true, 0);
+    std::fs::write(work.join("a.txt"), "two\n").unwrap();
+    let store = app.state::<Store>();
+    let id = store.read(|d| d.sessions[0].id.clone());
+    update(app.handle(), "x", |p| p.phase = Some(PlanPhase::Checking)).unwrap();
+    turn_started(app.handle(), &store.session(&id).unwrap());
+    assert!(!plan(&store, "x").unwrap().reported_done);
+    turn_ended(app.handle(), &id, Outcome::Finished);
+    assert_eq!(settled(&app).await.status, PlanStatus::Done);
+    assert_eq!(std::fs::read_to_string(main.join("a.txt")).unwrap(), "two\n");
+}
+
+#[tokio::test]
 async fn test_commands_report_their_output() {
     let dir = std::env::temp_dir();
     assert!(run_check(&dir, "true").await.is_ok());

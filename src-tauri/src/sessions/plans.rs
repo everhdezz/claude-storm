@@ -22,6 +22,8 @@ use crate::sessions::history::History;
 use crate::sessions::manager::{emit_session, SessionManager};
 use crate::sessions::stream::ChatItem;
 use crate::store::{find_project_mut, Store};
+use crate::sessions::manager::{attachments_dir, copy_attachments, with_attachment_list, worktree_dir, ChatDelivery};
+use crate::sessions::worktree;
 use place::{decide, free_disk, free_memory_percent, main_busy, repo_facts, Decision, RepoFacts};
 pub use verify::spawn_verify;
 
@@ -144,6 +146,11 @@ pub fn has_running(store: &Store, project_id: &str) -> bool {
     store.read(|d| d.plans.iter().any(|p| p.project_id == project_id && p.status == PlanStatus::Running))
 }
 
+/// Whether a chat made or runs a plan that is not settled yet.
+pub fn holds_open_plan(data: &AppData, session_id: &str) -> bool {
+    data.plans.iter().any(|p| p.is_open() && (p.origin_session_id == session_id || p.session_id.as_deref() == Some(session_id)))
+}
+
 /// Plans whose half-done work sits in their repos.
 fn is_active(p: &PlanTask) -> bool {
     matches!(p.status, PlanStatus::Running | PlanStatus::NeedsYou) || (p.status == PlanStatus::Failed && p.place == Some(PlaceChoice::Main))
@@ -231,6 +238,8 @@ pub fn enqueue<R: Runtime>(app: &AppHandle<R>, session: &Session, input: &Value)
         ready: false,
         forced: false,
         reported_done: false,
+        resumed_from: None,
+        previous_snapshots: HashMap::new(),
         fix_attempts: 0,
         waiting: None,
         note: None,
@@ -331,18 +340,138 @@ pub fn handoff_over<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Messages from the chat a plan belongs to
+
+/// Reminds the chat that runs a plan how its work gets accepted.
+const FOLLOW_UP_NOTE: &str = "[ClaudeStorm: the user wrote this about your plan. If you change files, call plan_report again when you finish; \
+if it is only a question, just answer it.]";
+
+/// Tells a plan something: one still in the queue gets it added to its text, any other gets it in
+/// the chat that runs it. `from` is the planning chat when Claude passes it on; None is the user.
+/// Returns what happened, for Claude.
+pub async fn message<R: Runtime>(app: &AppHandle<R>, id: &str, text: String, attachments: Vec<String>, from: Option<&Session>) -> AppResult<String> {
+    // Nothing starts meanwhile, so the plan is either in the queue or already has its chat.
+    let _one = TICK.lock().await;
+    let store = app.state::<Store>();
+    let manager = app.state::<SessionManager>();
+    let task = plan(&store, id)?;
+    let delivered = match (task.status, task.session_id.as_deref()) {
+        (PlanStatus::Cancelled, _) => return Err(AppError::msg(tr("That plan was cancelled; queue it again first.", "Ese plan se canceló; vuelve a encolarlo primero."))),
+        (PlanStatus::Queued, _) => {
+            let files = copy_attachments(&attachments_dir(&store.dir(), &task.origin_session_id), &attachments)?;
+            let extra = with_attachment_list(text.trim().to_string(), &files);
+            let current = self::text(&store, id)?;
+            write_text(&store, id, &format!("{}\n\n## {}\n\n{extra}\n", current.trim_end(), tr("Added later", "Agregado después")))?;
+            let project = store.project(&task.project_id)?;
+            let repos: Vec<&Repo> = project.repos.iter().filter(|r| task.repo_ids.contains(&r.id)).collect();
+            let named = files_in_text(&text, &repos);
+            update(app, id, |p| {
+                for file in named {
+                    if !p.files.contains(&file) {
+                        p.files.push(file);
+                    }
+                }
+            })?;
+            "Added to the plan, which is still in the queue."
+        }
+        (_, None) => return Err(AppError::msg(tr("That plan has no chat to write to.", "Ese plan no tiene un chat al que escribirle."))),
+        (_, Some(session_id)) => {
+            let reopened = task.status == PlanStatus::Done && task.place == Some(PlaceChoice::Main);
+            if reopened && task.repo_ids.iter().any(|r| main_busy(&store, &manager, r, &task)) {
+                return Err(AppError::msg(tr(
+                    "The project folder is in use by other work. Wait for it to finish, or ask for a new plan.",
+                    "Otro trabajo está usando la carpeta del proyecto. Espera a que termine o pide un plan nuevo.",
+                )));
+            }
+            if reopened {
+                // What it changes from now on is told apart from what others did since it finished.
+                let project = store.project(&task.project_id)?;
+                let repos: Vec<Repo> = project.repos.iter().filter(|r| task.repo_ids.contains(&r.id)).cloned().collect();
+                let shots: HashMap<String, PlanSnapshot> = tauri::async_runtime::spawn_blocking(move || {
+                    repos.iter().filter_map(|r| Some((r.id.clone(), PlanSnapshot { start: snapshot(Path::new(&r.path)).ok()?, end: None }))).collect()
+                })
+                .await
+                .map_err(|e| AppError::msg(e.to_string()))?;
+                update(app, id, |p| p.previous_snapshots = std::mem::replace(&mut p.snapshots, shots))?;
+            }
+            if store.session(session_id)?.archived {
+                store.update_session(session_id, |s| s.archived = false)?;
+            }
+            let sent = match from {
+                Some(chat) => manager.send_from_chat(app, chat, session_id, text.clone()),
+                None => manager.send_noted(app, session_id, text.clone(), None, attachments, Some(FOLLOW_UP_NOTE)).map(|_| ChatDelivery::Started),
+            };
+            match sent {
+                Ok(ChatDelivery::Started) => "Delivered: the plan's chat is starting on it.",
+                Ok(ChatDelivery::Queued) => "Queued: the plan's chat gets it when its current turn ends.",
+                Ok(ChatDelivery::Held) => "Held: that plan was stopped or failed, so it is not woken up. Tell the user to continue it.",
+                Err(err) => {
+                    if reopened {
+                        let _ = update(app, id, |p| p.snapshots = std::mem::take(&mut p.previous_snapshots));
+                    }
+                    return Err(err);
+                }
+            }
+        }
+    };
+    // The chat it belongs to keeps a trace, without using a turn of it.
+    if from.is_none() {
+        if let Ok(origin) = store.session(&task.origin_session_id) {
+            let said = format!("{} «{}»: {}", tr("To", "Para"), task.title, text.trim().chars().take(400).collect::<String>());
+            manager.record(app, &origin, vec![ChatItem::Notice { level: "info".into(), text: said }]);
+        }
+    }
+    Ok(delivered.into())
+}
+
+/// `plans_list`: the plans a chat left in the queue and how they are going.
+pub fn list_own(store: &Store, me: &Session) -> String {
+    let plans: Vec<Value> = store.read(|d| {
+        d.plans
+            .iter()
+            .filter(|p| p.origin_session_id == me.id)
+            .map(|p| {
+                let asking = d.sessions.iter().any(|s| p.session_id.as_ref() == Some(&s.id) && !s.approvals.is_empty());
+                json!({
+                    "id": p.id, "title": p.title, "status": p.status, "phase": p.phase, "waitingFor": p.waiting, "note": p.note,
+                    "waitingForUser": asking, "chat": p.session_id, "finishedAt": p.finished_at,
+                })
+            })
+            .collect()
+    });
+    json!({ "plans": plans }).to_string()
+}
+
+/// `plan_send`: the planning chat passes on what the user wants from one of its plans.
+pub async fn send_own<R: Runtime>(app: &AppHandle<R>, me: &Session, args: &Value) -> AppResult<String> {
+    let need = |key: &str| {
+        let value = args.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+        value.map(str::to_string).ok_or_else(|| AppError::msg(format!("{key} is required")))
+    };
+    let id = need("plan")?;
+    let task = plan(&app.state::<Store>(), &id)?;
+    if task.origin_session_id != me.id {
+        return Err(AppError::msg("That plan is not one of this chat. Call plans_list."));
+    }
+    message(app, &id, need("message")?, Vec::new(), Some(me)).await
+}
+
+// ---------------------------------------------------------------------------------------------
 // Turns of the chat that runs a plan
 
 pub fn turn_started<R: Runtime>(app: &AppHandle<R>, session: &Session) {
     let Some(id) = &session.plan_id else { return };
     let Ok(current) = plan(&app.state::<Store>(), id) else { return };
-    if !matches!(current.status, PlanStatus::Running | PlanStatus::NeedsYou | PlanStatus::Failed | PlanStatus::Review) {
+    if !matches!(current.status, PlanStatus::Running | PlanStatus::NeedsYou | PlanStatus::Failed | PlanStatus::Review | PlanStatus::Done) {
         return;
     }
     let _ = update(app, id, |p| {
         // Picked up again by the user: it gets its own chances to fix what fails.
         if p.status != PlanStatus::Running {
             p.fix_attempts = 0;
+        }
+        if p.status != PlanStatus::Running || p.reported_done {
+            p.resumed_from = Some(PlanResume { status: p.status, note: p.note.take(), finished_at: p.finished_at });
         }
         p.status = PlanStatus::Running;
         p.phase = None;
@@ -351,6 +480,65 @@ pub fn turn_started<R: Runtime>(app: &AppHandle<R>, session: &Session) {
         p.note = None;
         p.finished_at = None;
     });
+}
+
+/// The turn that just ended changed files: the plan needs a new verdict.
+pub fn turn_edited<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+    let found = app.state::<Store>().read(|d| d.plans.iter().find(|p| p.session_id.as_deref() == Some(session_id)).cloned());
+    if let Some(p) = found.filter(|p| p.resumed_from.is_some() || !p.previous_snapshots.is_empty()) {
+        let _ = update(app, &p.id, |p| {
+            p.resumed_from = None;
+            p.previous_snapshots.clear();
+        });
+    }
+}
+
+/// Leaves a plan as it was before a turn that changed nothing; false when it cannot be.
+fn restore<R: Runtime>(app: &AppHandle<R>, task: &PlanTask, before: PlanResume) -> bool {
+    let store = app.state::<Store>();
+    if before.status == PlanStatus::Done {
+        // Its work was merged, so the turn got a new worktree. Commands may have changed files there.
+        let Some(session) = task.session_id.as_ref().and_then(|id| store.session(id).ok()) else { return false };
+        if let Some(branch) = session.branch.clone() {
+            let Ok(project) = store.project(&task.project_id) else { return false };
+            let work: Vec<(PathBuf, PathBuf, String)> = project
+                .repos
+                .iter()
+                .filter_map(|r| Some((PathBuf::from(&r.path), worktree_dir(&store.dir(), &session, &r.name), session.base_branches.get(&r.id)?.clone())))
+                .collect();
+            if !work.iter().all(|(_, dir, base)| worktree::is_pristine(dir, base)) {
+                return false;
+            }
+            if work.iter().all(|(repo, dir, _)| worktree::remove(repo, dir, &branch, true).is_ok()) {
+                if let Ok(updated) = store.update_session(&session.id, |s| {
+                    s.branch = None;
+                    s.base_branches.clear();
+                }) {
+                    emit_session(app, &updated);
+                }
+            }
+        }
+    }
+    update(app, &task.id, |p| {
+        p.status = before.status;
+        p.note = before.note;
+        p.finished_at = before.finished_at;
+        p.resumed_from = None;
+        if !p.previous_snapshots.is_empty() {
+            p.snapshots = std::mem::take(&mut p.previous_snapshots);
+        }
+    })
+    .is_ok()
+}
+
+fn start_checks<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    let _ = update(app, id, |p| {
+        p.phase = Some(PlanPhase::Checking);
+        p.reported_done = true;
+        p.resumed_from = None;
+        p.previous_snapshots.clear();
+    });
+    spawn_verify(app, id, false);
 }
 
 pub fn turn_ended<R: Runtime>(app: &AppHandle<R>, session_id: &str, outcome: Outcome) {
@@ -362,6 +550,14 @@ pub fn turn_ended<R: Runtime>(app: &AppHandle<R>, session_id: &str, outcome: Out
             p.note = Some(note);
         });
     };
+    // A turn that neither edited nor reported anything leaves the plan as it was.
+    if !matches!(outcome, Outcome::Failed(_)) && !current.reported_done && current.note.is_none() {
+        match current.resumed_from.clone() {
+            Some(before) if before.status == PlanStatus::Running && matches!(outcome, Outcome::Finished) => return start_checks(app, &current.id),
+            Some(before) if before.status != PlanStatus::Running && restore(app, &current, before.clone()) => return,
+            _ => {}
+        }
+    }
     match outcome {
         Outcome::Stopped => needs_you(tr("You stopped it.", "Lo detuviste.")),
         Outcome::Failed(error) => {
@@ -375,10 +571,7 @@ pub fn turn_ended<R: Runtime>(app: &AppHandle<R>, session_id: &str, outcome: Out
                 let _ = set_paused(app, &current.project_id, true);
             }
         }
-        Outcome::Finished if current.reported_done => {
-            let _ = update(app, &current.id, |p| p.phase = Some(PlanPhase::Checking));
-            spawn_verify(app, &current.id, false);
-        }
+        Outcome::Finished if current.reported_done => start_checks(app, &current.id),
         Outcome::Finished => needs_you(current.note.clone().unwrap_or_else(|| {
             tr("Claude ended its turn without saying the plan is finished.", "Claude terminó su turno sin decir que acabó el plan.")
         })),
@@ -705,6 +898,24 @@ pub fn tool_definitions() -> Vec<Value> {
                     "needs_conversation": { "type": "boolean", "description": "true only if the plan and the brief are not enough and the whole conversation (costly) must be inherited" }
                 },
                 "required": ["plan", "repos", "files"]
+            }
+        }),
+        json!({
+            "name": "plans_list",
+            "description": "The plans the user queued from this chat and how each one is going. To see what one is doing, use chat_read with its chat.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": { "readOnlyHint": true }
+        }),
+        json!({
+            "name": "plan_send",
+            "description": "Passes on something the user wants from a plan queued from this chat: a change, an addition or a question. A plan still in the queue gets it added to its text; a finished one is reopened. Returns right away: do not wait or poll.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "plan": { "type": "string", "description": "Plan id from plans_list" },
+                    "message": { "type": "string", "description": "Self-contained message, faithful to what the user asked" }
+                },
+                "required": ["plan", "message"]
             }
         }),
         json!({

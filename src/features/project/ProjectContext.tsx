@@ -13,10 +13,17 @@ export interface ProjectContextValue {
   refreshGit: (repoId?: string) => Promise<void>;
   processes: Record<string, ProcessInfo>;
   sessions: Session[];
-  /** Approved plans waiting for (or being run by) their own chat. */
+  /** Approved plans, waiting or running; each one is shown inside the chat that made it. */
   queue: PlanQueue;
-  /** Shows the plans tool. */
-  showPlans: () => void;
+  /** Plan open inside each chat, by chat. */
+  openPlans: Record<string, string>;
+  /** Shows a plan inside its chat; false when that chat is gone and there is nowhere to show it. */
+  openPlan: (planId: string) => boolean;
+  /** Closes the plan open inside a chat. */
+  closePlan: (sessionId: string) => void;
+  /** Width the user gave to the open plan; undefined until they resize it. */
+  planWidth: number | undefined;
+  resizePlan: (width: number) => void;
   settings: AppSettings;
   account: ClaudeAccount | null;
   openSettings: (section?: SettingsSection) => void;
@@ -27,7 +34,7 @@ export interface ProjectContextValue {
   openTerminalAt: (cwd: string) => void;
   /** Tab shown in the main area (a chat, a wiki page or a file); its item is highlighted in the left tools. */
   activeTab: MainTab | null;
-  /** Opens a chat in a tab (null: the "new chat" home) and puts the cursor in its composer. */
+  /** Opens a chat in a tab (null: the "new chat" home; one that runs a plan opens inside its own chat) and puts the cursor in its composer. */
   openChat: (sessionId: string | null) => void;
   /** Closes the tab of a chat (archived or deleted). */
   closeChat: (sessionId: string) => void;

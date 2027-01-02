@@ -83,6 +83,8 @@ fn settle<R: Runtime>(app: &AppHandle<R>, id: &str, verdict: Verdict) {
             }
             let Ok(task) = update(app, id, |p| {
                 p.phase = None;
+                p.reported_done = false;
+                p.resumed_from = None;
                 p.fix_attempts += 1;
             }) else {
                 return;

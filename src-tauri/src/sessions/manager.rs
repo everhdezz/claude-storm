@@ -255,6 +255,19 @@ impl SessionManager {
         model: Option<String>,
         attachments: Vec<String>,
     ) -> AppResult<Session> {
+        self.send_noted(app, session_id, prompt, model, attachments, None)
+    }
+
+    /// `send` with a note of ClaudeStorm that only Claude sees.
+    pub fn send_noted<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        session_id: &str,
+        prompt: String,
+        model: Option<String>,
+        attachments: Vec<String>,
+        note: Option<&str>,
+    ) -> AppResult<Session> {
         let _turns = self.turns.lock().unwrap();
         let store = app.state::<Store>();
         let session = store.session(session_id)?;
@@ -266,7 +279,7 @@ impl SessionManager {
         let message = PendingMessage {
             id: crate::models::new_id(),
             text: prompt.clone(),
-            prompt: with_attachment_list(prompt, &copied),
+            prompt: with_attachment_list(note.map_or(prompt.clone(), |n| format!("{prompt}\n\n{n}")), &copied),
             model,
             attachments: names,
             at: Utc::now(),
@@ -783,6 +796,9 @@ impl SessionManager {
         // An approval stands however the planning turn ended, unless the user stopped it.
         let implement = session.implement_next && !stopped;
         crate::sessions::plans::handoff_over(app, id);
+        if !turn.files.is_empty() {
+            crate::sessions::plans::turn_edited(app, id);
+        }
         let mut notices = Vec::new();
         if stopped && send_now {
             notices.push(ChatItem::Notice { level: "info".into(), text: tr("Interrupted to send your messages.", "Interrumpida para enviar tus mensajes.") });
@@ -1037,7 +1053,7 @@ pub fn attachments_dir(app_data: &std::path::Path, session_id: &str) -> PathBuf 
 }
 
 /// Copies attached files into the session folder (unique names) and returns their new paths.
-fn copy_attachments(dir: &std::path::Path, files: &[String]) -> AppResult<Vec<PathBuf>> {
+pub(super) fn copy_attachments(dir: &std::path::Path, files: &[String]) -> AppResult<Vec<PathBuf>> {
     let mut out = Vec::new();
     for file in files {
         let src = std::path::Path::new(file);
@@ -1061,7 +1077,7 @@ fn copy_attachments(dir: &std::path::Path, files: &[String]) -> AppResult<Vec<Pa
 }
 
 /// Appends the list of attached files so Claude reads them.
-fn with_attachment_list(prompt: String, files: &[PathBuf]) -> String {
+pub(super) fn with_attachment_list(prompt: String, files: &[PathBuf]) -> String {
     if files.is_empty() {
         return prompt;
     }

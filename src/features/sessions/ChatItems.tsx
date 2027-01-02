@@ -11,6 +11,7 @@ import { SharedFiles, sharedFiles } from "./SharedFiles";
 import { modelLabel } from "../../api/sessions";
 import type { ChatItem } from "../../types";
 import { relativeTime } from "../../utils/time";
+import { PlanInlineCard } from "../plans/PlanInlineCard";
 import { useProjectContext } from "../project/ProjectContext";
 import { DiffBlock } from "./DiffBlock";
 import { KIND_META, toolInfo } from "./toolKinds";
@@ -64,7 +65,7 @@ interface Turn {
   prompt: Entry | null;
   activity: Entry[];
   answer: Entry[];
-  /** Notices and the final result line, always visible. */
+  /** Notices, queued plans and the final result line, always visible. */
   trailer: Entry[];
   live: boolean;
 }
@@ -81,7 +82,7 @@ function toTurns(items: ChatItem[], working: boolean): Turn[] {
   });
   return turns.map(({ prompt, body }, i) => {
     const content = body.filter((e) => e.item.kind === "text" || e.item.kind === "toolUse");
-    const trailer = body.filter((e) => e.item.kind === "notice" || e.item.kind === "result");
+    const trailer = body.filter((e) => e.item.kind === "notice" || e.item.kind === "plan" || e.item.kind === "result");
     // A result followed by more work (Claude resumed after a background task) makes the turn live again.
     const live = working && i === turns.length - 1 && body[body.length - 1]?.item.kind !== "result";
     let lastTool = -1;
@@ -171,6 +172,7 @@ function renderTrailer(item: ChatItem, index: number) {
       </div>
     );
   }
+  if (item.kind === "plan") return <PlanInlineCard key={index} planId={item.planId} title={item.title} />;
   if (item.kind === "notice") {
     return (
       <Group key={index} gap={6} className={classes.notice} data-level={item.level}>

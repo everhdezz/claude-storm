@@ -45,3 +45,114 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--mantine-color-yellow-9) 18%, transparent);
 }
+
+/* Chips with the plans of a chat, over its conversation. */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 16px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--dh-island-border);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid var(--dh-island-border);
+}
+
+.chip:hover,
+.row:hover {
+  background: var(--dh-hover);
+}
+
+.chip[data-group="needsYou"],
+.chip[data-group="review"],
+.inline[data-group="needsYou"],
+.inline[data-group="review"] {
+  border-color: color-mix(in srgb, var(--mantine-color-yellow-5) 50%, transparent);
+}
+
+.chip[data-open] {
+  background: color-mix(in srgb, var(--mantine-color-teal-9) 35%, transparent);
+  border-color: var(--mantine-color-teal-6);
+}
+
+/* The conversation and, beside it, the open plan. */
+.split {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.splitMain {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+  border-left: 1px solid var(--dh-island-border);
+  background: color-mix(in srgb, var(--dh-window-bg) 35%, var(--dh-island-bg));
+}
+
+/* Over the conversation, which stays mounted behind it with its scroll. */
+.pane[data-narrow] {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border-left: none;
+}
+
+.paneHeader {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dh-island-border);
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dh-island-border);
+}
+
+button.inline:hover {
+  background: var(--dh-hover);
+}
+
+.rows {
+  margin: -2px 8px 8px 18px;
+  padding-left: 6px;
+  border-left: 1px solid var(--dh-island-border);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+
+.row[data-open] {
+  background: #252a35;
+}

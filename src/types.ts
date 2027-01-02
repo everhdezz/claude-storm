@@ -309,7 +309,8 @@ export type ChatItem =
   | { kind: "toolUse"; id: string; name: string; input: Record<string, unknown> }
   | { kind: "toolResult"; toolUseId: string; content: string; isError: boolean }
   | { kind: "result"; ok: boolean; text: string; costUsd: number | null; durationMs: number | null; turns: number | null; inputTokens?: number | null; outputTokens?: number | null; at?: string | null }
-  | { kind: "notice"; level: "info" | "warn" | "error"; text: string };
+  | { kind: "notice"; level: "info" | "warn" | "error"; text: string }
+  | { kind: "plan"; planId: string; title: string };
 
 export interface NewSessionInput {
   title: string;

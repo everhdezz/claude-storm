@@ -366,7 +366,7 @@ pub(crate) mod tests {
         let (status, reply) = post(&url, json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
         assert_eq!((status, reply), (202, None));
         let (_, reply) = post(&url, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
-        assert_eq!(reply.unwrap()["result"]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(reply.unwrap()["result"]["tools"].as_array().unwrap().len(), 24);
 
         let wrong = url.rsplit_once('/').unwrap().0.to_string() + "/nope";
         assert_eq!(post(&wrong, json!({"jsonrpc":"2.0","id":3,"method":"ping"})).await.0, 404);

@@ -37,6 +37,11 @@ export function planAction(planId: string, action: PlanAction): Promise<void> {
   return call("plan_action", { planId, action });
 }
 
+/** Tells a plan something: added to its text while it is queued, sent to the Claude that runs it otherwise. */
+export function sendToPlan(planId: string, prompt: string, attachments: string[]): Promise<void> {
+  return call("send_to_plan", { planId, prompt, attachments });
+}
+
 /** Paused queues start nothing new; running plans continue. */
 export function setQueuePaused(projectId: string, paused: boolean): Promise<void> {
   return call("set_queue_paused", { projectId, paused });

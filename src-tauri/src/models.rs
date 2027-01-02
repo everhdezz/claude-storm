@@ -355,6 +355,18 @@ pub struct PlanSnapshot {
     pub end: Option<String>,
 }
 
+/// What a plan goes back to when a message to it changes nothing (the user only asked something).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanResume {
+    /// `Running`: it had already reported the work finished.
+    pub status: PlanStatus,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
 /// An approved plan in a project's queue. Its Markdown lives in `plans/<id>.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -410,6 +422,12 @@ pub struct PlanTask {
     /// Its chat reported the work finished in the current turn.
     #[serde(default)]
     pub reported_done: bool,
+    /// How it was before the current turn, until that turn edits something.
+    #[serde(default)]
+    pub resumed_from: Option<PlanResume>,
+    /// Snapshots of its previous work while a message may reopen it, until something is edited.
+    #[serde(default)]
+    pub previous_snapshots: std::collections::HashMap<String, PlanSnapshot>,
     /// Times its chat was asked to fix failing tests or merge conflicts.
     #[serde(default)]
     pub fix_attempts: u8,
@@ -424,6 +442,13 @@ pub struct PlanTask {
     pub started_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl PlanTask {
+    /// Still to run or to be settled by the user.
+    pub fn is_open(&self) -> bool {
+        !matches!(self.status, PlanStatus::Done | PlanStatus::Cancelled)
+    }
 }
 
 /// Something Claude Code needs the user to decide: a tool permission or an AskUserQuestion.

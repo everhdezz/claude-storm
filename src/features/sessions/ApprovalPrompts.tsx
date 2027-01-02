@@ -5,7 +5,6 @@ import { sessionAnswerApproval, updateSession } from "../../api/sessions";
 import { notifyError } from "../../hooks/notify";
 import { t } from "../../i18n";
 import type { ApprovalDecision, ApprovalRequest, Session } from "../../types";
-import { useProjectContext } from "../project/ProjectContext";
 import { Markdown } from "./Markdown";
 import { toolInfo } from "./toolKinds";
 import classes from "./sessions.module.css";
@@ -153,9 +152,8 @@ function PermissionCard({ session, request }: { session: Session; request: Appro
   );
 }
 
-/** A plan to approve: leave it in the queue for another chat, implement it here, or ask for changes. */
+/** A plan to approve: leave it in the queue, to run in a pane of this chat, implement it here, or ask for changes. */
 function PlanCard({ session, request }: { session: Session; request: ApprovalRequest }) {
-  const { showPlans } = useProjectContext();
   const [busy, setBusy] = useState(false);
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
@@ -167,7 +165,6 @@ function PlanCard({ session, request }: { session: Session; request: ApprovalReq
     setBusy(true);
     await answer(session, request, decision);
     setBusy(false);
-    if (decision.queue) showPlans();
   }
 
   return (
@@ -200,7 +197,7 @@ function PlanCard({ session, request }: { session: Session; request: ApprovalReq
       )}
       <Group gap={6} mt={10}>
         {canQueue && (
-          <Tooltip label={t("Another chat runs it when there is room; this one stays free to plan something else")} withinPortal>
+          <Tooltip label={t("It runs in a pane of this chat when there is room; the chat stays free to plan something else")} withinPortal>
             <Button size="compact-sm" color="teal" loading={busy} leftSection={<IconPlaylistAdd size={14} />} onClick={() => decide({ allow: true, queue: true })}>
               {t("Add to queue")}
             </Button>

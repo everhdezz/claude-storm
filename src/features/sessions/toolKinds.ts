@@ -43,6 +43,8 @@ const CHAT_TOOLS: Record<string, string> = {
   mcp__ClaudeStorm__chats_list: t("List chats"),
   mcp__ClaudeStorm__chat_read: t("Read another chat"),
   mcp__ClaudeStorm__chat_send: t("Message to another chat"),
+  mcp__ClaudeStorm__plans_list: t("Check the plans"),
+  mcp__ClaudeStorm__plan_send: t("Message to a plan"),
 };
 
 /** Classifies a tool call so skills, MCP servers and subagents stand out from file/shell tools. */

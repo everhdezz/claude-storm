@@ -208,6 +208,7 @@ pub fn run() {
             commands::plans::update_plan,
             commands::plans::reorder_plans,
             commands::plans::plan_action,
+            commands::plans::send_to_plan,
             commands::plans::set_queue_paused,
             commands::plans::set_project_queue,
             commands::sessions::session_merge,

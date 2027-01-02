@@ -7,7 +7,7 @@ use crate::commands::projects::notify_projects_changed;
 use crate::error::{AppError, AppResult};
 use crate::i18n::tr;
 use crate::models::{ContextChoice, PlaceChoice, PlanCheck, PlanPhase, PlanStatus, PlanTask, WorktreePolicy};
-use crate::sessions::manager::SessionManager;
+use crate::sessions::manager::{emit_session, SessionManager};
 use crate::sessions::plans::{self, PlanQueue};
 use crate::store::{find_project_mut, Store};
 
@@ -130,6 +130,12 @@ pub fn reorder_plans<R: Runtime>(app: AppHandle<R>, store: State<Store>, project
     Ok(())
 }
 
+/// Something the user asks a plan from the chat it belongs to.
+#[tauri::command]
+pub async fn send_to_plan<R: Runtime>(app: AppHandle<R>, plan_id: String, prompt: String, attachments: Vec<String>) -> AppResult<()> {
+    plans::message(&app, &plan_id, prompt, attachments, None).await.map(|_| ())
+}
+
 #[tauri::command]
 pub async fn plan_action<R: Runtime>(app: AppHandle<R>, plan_id: String, action: PlanAction) -> AppResult<()> {
     let store = app.state::<Store>();
@@ -216,6 +222,10 @@ pub async fn plan_action<R: Runtime>(app: AppHandle<R>, plan_id: String, action:
                 return refuse();
             }
             plans::remove(&app, &plan_id)?;
+            // Without its plan, the chat that ran it would show up on its own in the list.
+            if let Some(session) = session.filter(|s| !task.is_open() && !manager.is_busy(s)) {
+                emit_session(&app, &store.update_session(&session.id, |s| s.archived = true)?);
+            }
         }
     }
     manager.dequeue(&app);

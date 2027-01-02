@@ -349,6 +349,7 @@ pub(super) fn read(store: &Store, id: &str, messages: usize) -> AppResult<String
             ChatItem::Text { text } => shown.push(json!({ "from": "claude", "text": cut(text) })),
             ChatItem::ToolUse { name, .. } => shown.push(json!({ "from": "claude", "tool": name })),
             ChatItem::Notice { text, .. } => shown.push(json!({ "from": "claudestorm", "text": cut(text) })),
+            ChatItem::Plan { plan_id, title } => shown.push(json!({ "from": "claudestorm", "text": format!("Plan queued: «{}»", cut(title)), "plan": plan_id })),
             // The text of a good result repeats Claude's last message.
             ChatItem::Result { ok: false, text, .. } => shown.push(json!({ "from": "claudestorm", "error": cut(text) })),
             ChatItem::Result { .. } | ChatItem::ToolResult { .. } => {}

@@ -55,6 +55,8 @@ pub enum ChatItem {
         at: Option<DateTime<Utc>>,
     },
     Notice { level: String, text: String },
+    /// A plan of this chat that went to the queue; the UI shows its live state.
+    Plan { plan_id: String, title: String },
 }
 
 /// Plan usage reported inline by Claude Code after each request.

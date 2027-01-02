@@ -15,7 +15,7 @@ import { CodeView } from "../code/CodeView";
 import { useTauriEvent } from "../../hooks/useTauriEvent";
 import { useProcesses } from "../processes/useProcesses";
 import { PlansTool } from "../plans/PlansTool";
-import { planGroup } from "../plans/groups";
+import { ownerOf, planGroup } from "../plans/groups";
 import { usePlans } from "../plans/usePlans";
 import { useSessions } from "../sessions/useSessions";
 import { SettingsModal, type SettingsSection } from "../settings/SettingsModal";
@@ -71,8 +71,11 @@ function ProjectWorkspace({ project }: { project: Project }) {
   const git = useGitStatuses(project.repos);
   const { processes } = useProcesses(project.id);
   const settings = useSettings();
-  const sessions = useSessions(project.id, sessionId, settings.notifications);
   const queue = usePlans(project.id, settings.notifications);
+  const [openPlans, setOpenPlans] = useState<Record<string, string>>(ui.initial.openPlans ?? {});
+  const [planWidth, setPlanWidth] = useState(ui.initial.planWidth);
+  const shownPlan = sessionId ? queue.plans.find((p) => p.id === openPlans[sessionId]) : undefined;
+  const sessions = useSessions(project.id, [sessionId, shownPlan?.sessionId], settings.notifications);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const layout = useLayoutPrefs(ui.initial.layout, (prefs) => ui.save({ layout: prefs }));
   const [selectedService, setSelectedService] = useState<string | null>(ui.initial.selectedService ?? null);
@@ -104,12 +107,28 @@ function ProjectWorkspace({ project }: { project: Project }) {
   useEffect(() => {
     if (lastPath.current === pathname) return;
     lastPath.current = pathname;
+    if (sessionId && showInOwner(sessionId)) return;
     const tab: MainTab = { kind: "chat", sessionId };
     if (tabs.tabs.some((t) => tabKey(t) === tabKey(tab))) return tabs.activate(tabKey(tab));
     // The "new chat" tab turns into the chat it created.
     if (sessionId && tabs.active === tabKey({ kind: "chat", sessionId: null })) return tabs.replace(tabs.active, tab);
     tabs.open(tab);
   }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tabs of chats that run a plan (from before plans lived inside their chat) turn into that chat's.
+  useEffect(() => {
+    for (const tab of tabs.tabs) {
+      const session = tab.kind === "chat" && sessions.find((s) => s.id === tab.sessionId);
+      const owner = session && ownerOf(session, sessions, queue.plans);
+      if (!owner) continue;
+      if (tabs.active === tabKey(tab)) showInOwner(session.id);
+      tabs.closeWhere((t) => tabKey(t) === tabKey(tab));
+    }
+  }, [sessions, queue.plans, tabs.tabs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    ui.save({ openPlans, planWidth });
+  }, [openPlans, planWidth, ui]);
 
   useTauriEvent<{ projectId: string; sessionId: string }>(SESSION_DELETED, (e) =>
     tabs.closeWhere((t) => t.kind === "chat" && t.sessionId === e.sessionId),
@@ -151,7 +170,35 @@ function ProjectWorkspace({ project }: { project: Project }) {
     layout.showBottom("services");
   }
 
+  /** Shows a chat that runs a plan inside the one it belongs to; false for any other chat. */
+  function showInOwner(id: string): boolean {
+    const session = sessions.find((s) => s.id === id);
+    return Boolean(session?.planId && ownerOf(session, sessions, queue.plans) && openPlan(session.planId));
+  }
+
+  function openPlan(planId: string): boolean {
+    const plan = queue.plans.find((p) => p.id === planId);
+    if (!plan) return false;
+    const origin = sessions.find((s) => s.id === plan.originSessionId);
+    if (!origin) {
+      // Its chat was deleted: the one that runs it stands on its own.
+      if (!sessions.some((s) => s.id === plan.sessionId)) return false;
+      openChat(plan.sessionId);
+      return true;
+    }
+    setOpenPlans((prev) => ({ ...prev, [origin.id]: planId }));
+    tabs.open({ kind: "chat", sessionId: origin.id });
+    // The tab may already be the active one while the URL points at the plan's chat.
+    navigate(`/project/${project.id}/session/${origin.id}`, { replace: true });
+    return true;
+  }
+
+  function closePlan(id: string) {
+    setOpenPlans(({ [id]: _closed, ...rest }) => rest);
+  }
+
   function openChat(id: string | null) {
+    if (id && showInOwner(id)) return;
     tabs.open({ kind: "chat", sessionId: id });
     // Wait for the chat to be visible again; a hidden textarea cannot take focus.
     requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-composer] .cm-content")?.focus());
@@ -220,7 +267,11 @@ function ProjectWorkspace({ project }: { project: Project }) {
         processes,
         sessions,
         queue,
-        showPlans: () => !prefs.leftTools.includes("plans") && layout.toggleLeft("plans"),
+        openPlans,
+        openPlan,
+        closePlan,
+        planWidth,
+        resizePlan: setPlanWidth,
         settings,
         account,
         openSettings: (section) => setSettingsSection(section ?? "accounts"),

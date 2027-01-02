@@ -257,6 +257,18 @@
   margin: 0 auto;
 }
 
+/* What is written goes to the open plan, not to the chat. */
+.composerWrap[data-to-plan] .composer {
+  border-color: var(--mantine-color-teal-6);
+}
+
+.recipient {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .composer {
   border: 1px solid var(--dh-island-border);
   border-radius: 12px;

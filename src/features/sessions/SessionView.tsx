@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { ActionIcon, Badge, Button, Center, Group, Loader, Menu, ScrollArea, Text, Tooltip } from "@mantine/core";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { ActionIcon, Badge, Center, Group, Loader, Menu, SegmentedControl, Text, Tooltip } from "@mantine/core";
 import { modals } from "@mantine/modals";
-import { IconArrowDown, IconDots, IconEye, IconFileDiff, IconGitBranch, IconGitCommit, IconGitMerge, IconTrash } from "@tabler/icons-react";
+import { IconDots, IconEye, IconFileDiff, IconGitBranch, IconGitCommit, IconGitMerge, IconTrash } from "@tabler/icons-react";
 import { useNavigate, useParams } from "react-router";
 import {
   hasWorktree,
@@ -14,10 +14,15 @@ import {
   sessionRemoveWorktrees,
   stopSession,
 } from "../../api/sessions";
+import { sendToPlan, updatePlan } from "../../api/plans";
+import { Splitter } from "../../components/ide/Splitter";
 import { notifyError, notifySuccess } from "../../hooks/notify";
-import type { ChatItem, Session } from "../../types";
+import type { Session } from "../../types";
 import { useProjectContext } from "../project/ProjectContext";
-import { ChatItems } from "./ChatItems";
+import { plansOf } from "../plans/groups";
+import { PlanPane } from "../plans/PlanPane";
+import { PlanStrip } from "../plans/PlanStrip";
+import { ChatThread } from "./ChatThread";
 import { Composer } from "./Composer";
 import { DiffModal } from "./DiffModal";
 import { SessionStatusBadge } from "./SessionStatusBadge";
@@ -26,72 +31,33 @@ import { WorktreeActions } from "./WorktreeActions";
 import { CapabilitySummary } from "./CapabilitySummary";
 import { ServeBanner } from "./ServeBanner";
 import { PendingQueue } from "./PendingQueue";
-import { AllowedToolsBar, ApprovalPrompts } from "./ApprovalPrompts";
-import { StickyPrompt } from "./StickyPrompt";
-import { WorkingLine } from "./TurnStats";
+import { AllowedToolsBar } from "./ApprovalPrompts";
 import classes from "./sessions.module.css";
+import planClasses from "../plans/plans.module.css";
 import projectClasses from "../project/project.module.css";
 import { t } from "../../i18n";
 
-/** Distance from the bottom, in px, that still counts as "reading the latest". */
-const BOTTOM_SLACK = 80;
+/** Narrower than this, an open plan covers the conversation instead of sitting beside it. */
+const SPLIT_MIN = 760;
+/** Least width of the conversation and of the plan beside it. */
+const COLUMN_MIN = 320;
 
-/** Center island for a selected session: conversation, branch actions and composer. */
+/** Center island for a selected session: conversation, its plans, branch actions and composer. */
 export function SessionView() {
   const { sessionId = "" } = useParams();
-  const { project, sessions, settings, account, refreshGit } = useProjectContext();
+  const { project, sessions, settings, account, refreshGit, queue, openPlans, planWidth, resizePlan } = useProjectContext();
   const navigate = useNavigate();
   const session = sessions.find((s) => s.id === sessionId);
-  const { items, streaming, loading, turnTokens } = useSessionChat(sessionId);
+  const chat = useSessionChat(sessionId);
   const [diffOpen, setDiffOpen] = useState(false);
-  const [injected, setInjected] = useState<{ text: string; seq: number } | null>(null);
-  useEffect(() => setInjected(null), [sessionId]);
-  const viewport = useRef<HTMLDivElement>(null);
-  const previousStatus = useRef(session?.status);
-  // Follow new output only while the reader is at the bottom; scrolling up pauses it.
-  const pinned = useRef(true);
-  const [atBottom, setAtBottom] = useState(true);
+  const [injected, setInjected] = useState<{ to: string; text: string; seq: number } | null>(null);
+  const [splitRef, splitWidth] = useWidth();
 
-  function scrollToBottom() {
-    const el = viewport.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    pinned.current = true;
-    setAtBottom(true);
-  }
-
-  function onScroll() {
-    const el = viewport.current;
-    if (!el) return;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK;
-    pinned.current = bottom;
-    setAtBottom(bottom);
-  }
-
-  useEffect(() => scrollToBottom(), [sessionId, loading]);
-
-  const lastKind = items[items.length - 1]?.kind;
-  useEffect(() => {
-    // A prompt the user just sent always brings the thread back down.
-    if (pinned.current || lastKind === "prompt") scrollToBottom();
-  }, [items.length, streaming, lastKind]);
-
-  // A new question or permission opens at its top, so long question sets read from the start.
-  const approvalCount = session?.approvals.length ?? 0;
-  const previousApprovals = useRef(approvalCount);
-  useEffect(() => {
-    const grew = approvalCount > previousApprovals.current;
-    previousApprovals.current = approvalCount;
-    if (!grew || !pinned.current) return;
-    const el = viewport.current;
-    const cards = el?.querySelector<HTMLElement>("[data-approvals]");
-    // Leave room for the sticky "last message" bar over the top of the thread.
-    if (el && cards) el.scrollTop += cards.getBoundingClientRect().top - el.getBoundingClientRect().top - 52;
-  }, [approvalCount]);
-
-  useEffect(() => {
-    if (previousStatus.current === "working" && session && session.status !== "working") refreshGit();
-    previousStatus.current = session?.status;
-  }, [session?.status, refreshGit, session]);
+  const plans = plansOf(sessionId, queue.plans);
+  const plan = plans.find((p) => p.id === openPlans[sessionId]) ?? null;
+  // Opening a plan points the text box at it; the user can point it back at the chat.
+  const [toChat, setToChat] = useState(false);
+  useEffect(() => setToChat(false), [sessionId, plan?.id]);
 
   if (!session) {
     return (
@@ -107,6 +73,25 @@ export function SessionView() {
   const consult = session.mode === "consult";
   // Chats from before accounts were per chat have none until their first message: the project's then.
   const chatAccount = session.accountId ? (settings.accounts.find((a) => a.id === session.accountId) ?? null) : account;
+
+  const recipient = plan && !toChat && plan.status !== "cancelled" ? plan : null;
+  const runner = recipient ? sessions.find((s) => s.id === recipient.sessionId) : undefined;
+  /** Chat the text box writes to; none for a plan still in the queue. */
+  const target = recipient ? runner : session;
+  const composerKey = recipient ? `plan:${recipient.id}` : session.id;
+  const narrow = splitWidth > 0 && splitWidth < SPLIT_MIN;
+  const paneMax = Math.max(COLUMN_MIN, splitWidth - COLUMN_MIN);
+  const paneWidth = Math.min(paneMax, Math.max(COLUMN_MIN, planWidth ?? Math.round(splitWidth * 0.45)));
+
+  async function sendToRecipient(planId: string, prompt: string, attachments: string[]) {
+    try {
+      await sendToPlan(planId, prompt, attachments);
+      return true;
+    } catch (err) {
+      notifyError(err, t("Could not send"));
+      return false;
+    }
+  }
 
   async function send(prompt: string, model: string | null, attachments: string[]) {
     const conflicts = isBusy(session!) ? [] : conflictingSessions(session!, sessions);
@@ -203,7 +188,7 @@ export function SessionView() {
                 {n}
               </Badge>
             ))}
-            <CapabilitySummary items={items} />
+            <CapabilitySummary items={chat.items} />
             {isolated && (
               <Group gap={4} wrap="nowrap">
                 <IconGitBranch size={12} />
@@ -277,65 +262,101 @@ export function SessionView() {
         </Group>
       </div>
       <ServeBanner session={session} />
-      <div className={classes.threadWrap}>
-      <StickyPrompt viewport={viewport} items={items} />
-      <ScrollArea style={{ flex: 1 }} viewportRef={viewport} type="auto" onScrollPositionChange={onScroll}>
-        {loading ? (
-          <Center py="xl">
-            <Loader size="sm" />
-          </Center>
-        ) : (
-          <ChatItems sessionId={session.id} items={items} streaming={streaming} working={session.status === "working"} />
-        )}
-        <ApprovalPrompts session={session} />
-        {session.status === "working" && <WorkingLine since={lastPromptAt(items)} tokens={turnTokens} streaming={streaming} background={session.backgroundTasks} />}
-        {session.status === "interrupted" && (
-          <Text size="xs" c="yellow.4" ta="center" pb="md">
-            {t("The session was interrupted. Write a message (for example “continue”) to resume it.")}
-          </Text>
-        )}
-      </ScrollArea>
-      {!atBottom && (
-        <Button
-          className={classes.jumpLatest}
-          size="compact-xs"
-          radius="xl"
-          variant="default"
-          leftSection={<IconArrowDown size={13} />}
-          onClick={scrollToBottom}
-        >
-          {session.approvals.length > 0
-            ? t("Claude is waiting for you")
-            : session.status === "working"
-              ? t("New activity")
-              : t("Jump to latest")}
-        </Button>
-      )}
+      <PlanStrip plans={plans} openId={plan?.id ?? null} />
+      <div ref={splitRef} className={planClasses.split}>
+        <div className={planClasses.splitMain}>
+          <ChatThread session={session} chat={chat} />
+        </div>
+        {plan && !narrow && <Splitter direction="horizontal" value={paneWidth} min={COLUMN_MIN} max={paneMax} invert onChange={resizePlan} />}
+        {plan && <PlanPane key={plan.id} plan={plan} narrow={narrow} width={paneWidth} />}
       </div>
-      <div className={classes.composerWrap}>
-        <AllowedToolsBar session={session} />
-        <PendingQueue session={session} onEdit={(text) => setInjected((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }))} />
-        <Composer
-          key={session.id}
-          draftKey={`${project.id}:${session.id}`}
-          lockedAccount={chatAccount}
-          injected={injected}
-          placeholder={
-            isBusy(session) ? t("Write your next message; it is queued and sent when Claude finishes…") : t("Continue the conversation…")
-          }
-          model={session.model}
-          onModelChange={(model) => updateSession(session.id, { model: model ?? "" }).catch((err) => notifyError(err))}
-          permissionMode={session.permissionMode}
-          onPermissionModeChange={(mode) => updateSession(session.id, { permissionMode: mode }).catch((err) => notifyError(err))}
-          busy={isBusy(session)}
-          autoFocus
-          onSend={send}
-          onStop={() => stopSession(session.id).catch((err) => notifyError(err))}
-        />
+      <div className={classes.composerWrap} data-to-plan={recipient ? true : undefined}>
+        {plan && (
+          <Group gap={8} mb={6} wrap="nowrap">
+            <Text size="xs" c="dimmed">
+              {t("To:")}
+            </Text>
+            <SegmentedControl
+              size="xs"
+              color={recipient ? "teal" : undefined}
+              value={recipient ? "plan" : "chat"}
+              onChange={(v) => setToChat(v === "chat")}
+              data={[
+                { value: "plan", label: <span className={classes.recipient}>{t("Plan: {title}", { title: plan.title })}</span>, disabled: plan.status === "cancelled" },
+                { value: "chat", label: t("This chat") },
+              ]}
+            />
+            {plan.status === "cancelled" && (
+              <Text size="xs" c="dimmed" truncate>
+                {t("A cancelled plan gets no messages; continue it first.")}
+              </Text>
+            )}
+          </Group>
+        )}
+        {target && <AllowedToolsBar session={target} />}
+        {target && <PendingQueue session={target} onEdit={(text) => setInjected((prev) => ({ to: composerKey, text, seq: (prev?.seq ?? 0) + 1 }))} />}
+        {recipient ? (
+          <Composer
+            key={composerKey}
+            draftKey={`${project.id}:${composerKey}`}
+            lockedAccount={chatAccount}
+            injected={injected?.to === composerKey ? injected : null}
+            placeholder={
+              recipient.status === "queued"
+                ? t("Add something to this plan before it starts…")
+                : runner && isBusy(runner)
+                  ? t("Tell this plan something; it gets it when Claude finishes its turn…")
+                  : t("Ask this plan for something…")
+            }
+            model={runner ? runner.model : recipient.model}
+            onModelChange={(model) => (runner ? updateSession(runner.id, { model: model ?? "" }) : updatePlan(recipient.id, { model: model ?? "" })).catch((err) => notifyError(err))}
+            permissionMode={runner ? runner.permissionMode : recipient.permissionMode}
+            onPermissionModeChange={(permissionMode) =>
+              (runner ? updateSession(runner.id, { permissionMode }) : updatePlan(recipient.id, { permissionMode })).catch((err) => notifyError(err))
+            }
+            canOnlyPlan={false}
+            busy={Boolean(runner && isBusy(runner))}
+            autoFocus
+            onSend={(prompt, _model, attachments) => sendToRecipient(recipient.id, prompt, attachments)}
+            onStop={runner ? () => stopSession(runner.id).catch((err) => notifyError(err)) : undefined}
+          />
+        ) : (
+          <Composer
+            key={composerKey}
+            draftKey={`${project.id}:${composerKey}`}
+            lockedAccount={chatAccount}
+            injected={injected?.to === composerKey ? injected : null}
+            placeholder={
+              isBusy(session) ? t("Write your next message; it is queued and sent when Claude finishes…") : t("Continue the conversation…")
+            }
+            model={session.model}
+            onModelChange={(model) => updateSession(session.id, { model: model ?? "" }).catch((err) => notifyError(err))}
+            permissionMode={session.permissionMode}
+            onPermissionModeChange={(mode) => updateSession(session.id, { permissionMode: mode }).catch((err) => notifyError(err))}
+            busy={isBusy(session)}
+            autoFocus
+            onSend={send}
+            onStop={() => stopSession(session.id).catch((err) => notifyError(err))}
+          />
+        )}
       </div>
       <DiffModal session={session} opened={diffOpen} onClose={() => setDiffOpen(false)} />
     </>
   );
+}
+
+/** Live width of an element that may mount later than its component (the chat waits for its session). */
+function useWidth(): [(node: HTMLElement | null) => void, number] {
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!node) return;
+    setWidth(node.clientWidth);
+    const observer = new ResizeObserver(() => setWidth(node.clientWidth));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return [setNode, width];
 }
 
 /** Other direct sessions working right now on any of the same repos. */
@@ -359,13 +380,4 @@ function confirm(title: string, body: string, confirmLabel: string): Promise<boo
       onClose: () => resolve(false),
     });
   });
-}
-
-/** When the turn in progress started: the last prompt sent. */
-function lastPromptAt(items: ChatItem[]): string | null {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!;
-    if (item.kind === "prompt") return item.at;
-  }
-  return null;
 }

@@ -316,10 +316,27 @@ pub async fn archive_session(
         }
     })?;
     emit_session(&app, &updated);
+    follow_origin(&app, &store, &session_id, archived);
     Ok(updated)
 }
 
-/// Archives every session of the project that is not running, queued or waiting for an answer.
+/// The chats that ran a chat's finished plans are only reachable from it, so they are archived and
+/// restored with it. Those of unfinished plans stay and show up on their own.
+fn follow_origin(app: &AppHandle, store: &Store, origin: &str, archived: bool) {
+    let runners: Vec<String> = store.read(|d| {
+        d.plans.iter().filter(|p| p.origin_session_id == origin && (!archived || !p.is_open())).filter_map(|p| p.session_id.clone()).collect()
+    });
+    for id in runners {
+        if store.session(&id).is_ok_and(|s| s.archived != archived && !matches!(s.status, SessionStatus::Working | SessionStatus::Queued)) {
+            if let Ok(updated) = store.update_session(&id, |s| s.archived = archived) {
+                emit_session(app, &updated);
+            }
+        }
+    }
+}
+
+/// Archives every session of the project that is not running, queued or waiting for an answer, nor
+/// has plans still to finish.
 /// Worktrees without changes or commits of their own are removed with their branch (nothing is
 /// lost); the others are kept. Returns how many sessions were archived.
 #[tauri::command]
@@ -330,6 +347,7 @@ pub async fn archive_idle_sessions(app: AppHandle, store: State<'_, Store>, mana
             .iter()
             .filter(|s| s.project_id == project_id && !s.archived && s.approvals.is_empty())
             .filter(|s| !matches!(s.status, SessionStatus::Working | SessionStatus::Queued) && !manager.is_running(&s.id))
+            .filter(|s| !crate::sessions::plans::holds_open_plan(d, &s.id))
             .cloned()
             .collect()
     });
@@ -371,6 +389,7 @@ pub async fn delete_session(
     manager.stop(&app, &session_id).await?;
     cleanup_worktrees(&store, &session_id, cleanup.unwrap_or(WorktreeCleanup::RemoveWorktree)).await?;
     let session = store.session(&session_id)?;
+    follow_origin(&app, &store, &session_id, true);
     store.write(|d| {
         d.sessions.retain(|s| s.id != session_id);
         // Without its chat a plan has nothing left to continue.

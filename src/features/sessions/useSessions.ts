@@ -4,11 +4,11 @@ import { useTauriEvent } from "../../hooks/useTauriEvent";
 import type { NotificationMode, Session } from "../../types";
 import { finishedTurn, newApproval, notifyApproval, notifySessionFinished } from "./sessionNotifications";
 
-/** Live list of a project's sessions; notifies when a session finishes a turn (see `notifications`). */
-export function useSessions(projectId: string, selectedId: string | null, notifications: NotificationMode) {
+/** Live list of a project's sessions; notifies when one that is not `onScreen` finishes a turn (see `notifications`). */
+export function useSessions(projectId: string, onScreen: (string | null | undefined)[], notifications: NotificationMode) {
   const [sessions, setSessions] = useState<Session[]>([]);
-  const selectedRef = useRef(selectedId);
-  selectedRef.current = selectedId;
+  const onScreenRef = useRef(onScreen);
+  onScreenRef.current = onScreen;
   const modeRef = useRef(notifications);
   modeRef.current = notifications;
   // Last status seen per session, kept outside state so notifying stays out of the state updater.
@@ -26,10 +26,11 @@ export function useSessions(projectId: string, selectedId: string | null, notifi
   useTauriEvent<Session>(SESSION_CHANGED, (session) => {
     if (session.projectId !== projectId) return;
     const before = known.current.get(session.id);
+    const selected = onScreenRef.current.includes(session.id) ? session.id : null;
     if (finishedTurn(before, session)) {
-      notifySessionFinished(session, modeRef.current, selectedRef.current);
+      notifySessionFinished(session, modeRef.current, selected);
     } else if (newApproval(before, session)) {
-      notifyApproval(session, modeRef.current, selectedRef.current);
+      notifyApproval(session, modeRef.current, selected);
     }
     known.current.set(session.id, session);
     setSessions((prev) => {

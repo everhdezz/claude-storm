@@ -36,6 +36,34 @@ export function planGroup(plan: PlanTask, sessions: Session[]): PlanGroup {
   }
 }
 
+/** The plans queued from a chat. */
+export function plansOf(sessionId: string, plans: PlanTask[]): PlanTask[] {
+  return plans.filter((p) => p.originSessionId === sessionId);
+}
+
+/**
+ * The chat a plan's chat belongs to, inside which it is shown. Null for ordinary chats and for those
+ * whose origin is gone (deleted, or archived without them), which are shown on their own.
+ */
+export function ownerOf(session: Session, sessions: Session[], plans: PlanTask[]): Session | null {
+  const plan = session.planId ? plans.find((p) => p.id === session.planId) : undefined;
+  const origin = plan && sessions.find((s) => s.id === plan.originSessionId);
+  return origin && origin.id !== session.id && (!origin.archived || session.archived) ? origin : null;
+}
+
+/** Whether a plan still has to run or be settled by the user. */
+export function isOpenPlan(plan: PlanTask): boolean {
+  return plan.status !== "done" && plan.status !== "cancelled";
+}
+
+/** What a plan is doing, in a couple of words. */
+export function planLabel(plan: PlanTask, sessions: Session[]): string {
+  if (plan.status === "done") return t("Finished");
+  if (plan.status === "cancelled") return t("Cancelled");
+  if (plan.phase && !plan.waiting) return plan.phase === "checking" ? t("Testing the result…") : t("Merging…");
+  return groupLabel(planGroup(plan, sessions));
+}
+
 /** The first plan ahead of this one (or already running) that changes some of the same files. */
 export function sharedFiles(plan: PlanTask, plans: PlanTask[]): PlanTask | null {
   const at = plans.indexOf(plan);

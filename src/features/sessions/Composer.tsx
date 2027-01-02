@@ -45,6 +45,8 @@ interface ComposerProps {
    * undefined for a new chat, which takes the project's account and lets the user change it.
    */
   lockedAccount?: ClaudeAccount | null;
+  /** False where "plan only" makes no sense (a plan that has to be implemented). */
+  canOnlyPlan?: boolean;
   busy?: boolean;
   autoFocus?: boolean;
   /** Resolves false when nothing was sent, so the text stays in the box. */
@@ -72,6 +74,7 @@ export function Composer({
   permissionMode,
   onPermissionModeChange,
   lockedAccount,
+  canOnlyPlan = true,
   busy = false,
   autoFocus,
   onSend,
@@ -81,6 +84,7 @@ export function Composer({
   const { account: projectAccount, settings } = useProjectContext();
   const locked = lockedAccount !== undefined;
   const account = locked ? lockedAccount : projectAccount;
+  const modes = PERMISSION_OPTIONS.filter((o) => canOnlyPlan || o.value !== "plan");
   const effectiveDefault = defaultModelFor(account, settings);
   const blocked = !account;
   const [draft] = useState(() => loadDraft(draftKey));
@@ -232,7 +236,7 @@ export function Composer({
           autoFocus={autoFocus}
           onChange={setText}
           onSubmit={() => void submit()}
-          onShiftTab={() => onPermissionModeChange(nextPermissionMode(permissionMode))}
+          onShiftTab={() => onPermissionModeChange(nextPermissionMode(permissionMode, modes))}
           onPaste={onPaste}
           onExpand={() => setFocus("open")}
         />
@@ -286,7 +290,7 @@ export function Composer({
           onSend={sendFromFocus}
           onMinimize={minimize}
           onClosed={() => setFocus("closed")}
-          onShiftTab={() => onPermissionModeChange(nextPermissionMode(permissionMode))}
+          onShiftTab={() => onPermissionModeChange(nextPermissionMode(permissionMode, modes))}
           onPaste={onPaste}
         />
       )}
@@ -299,7 +303,7 @@ export function Composer({
           disabled={blocked}
           onChange={onModelChange}
         />
-        <PermissionPicker value={permissionMode} disabled={blocked} onChange={onPermissionModeChange} />
+        <PermissionPicker value={permissionMode} modes={modes} disabled={blocked} onChange={onPermissionModeChange} />
         <div style={{ flex: 1 }} />
         {locked ? <LockedAccount account={lockedAccount} /> : <AccountLink />}
       </Group>
@@ -367,19 +371,20 @@ function ModelPicker({ value, defaultLabel, options, disabled, onChange }: Model
 }
 
 /** The mode after `mode` in Claude Code's Shift+Tab cycle. */
-function nextPermissionMode(mode: string): string {
-  const i = PERMISSION_OPTIONS.findIndex((o) => o.value === mode);
-  return PERMISSION_OPTIONS[(i + 1) % PERMISSION_OPTIONS.length]?.value ?? mode;
+function nextPermissionMode(mode: string, modes: typeof PERMISSION_OPTIONS): string {
+  const i = modes.findIndex((o) => o.value === mode);
+  return modes[(i + 1) % modes.length]?.value ?? mode;
 }
 
 interface PermissionPickerProps {
   value: string;
+  modes: typeof PERMISSION_OPTIONS;
   disabled: boolean;
   onChange: (value: string) => void;
 }
 
 /** "⏵⏵ Auto mode on"-style switch for the session's permission mode, like Claude Code's footer. */
-function PermissionPicker({ value, disabled, onChange }: PermissionPickerProps) {
+function PermissionPicker({ value, modes, disabled, onChange }: PermissionPickerProps) {
   const current = PERMISSION_OPTIONS.find((o) => o.value === value) ?? { value, label: value, description: "", color: "gray" };
   const check = (on: boolean) => (on ? <IconCheck size={14} /> : <span style={{ width: 14 }} />);
   return (
@@ -397,7 +402,7 @@ function PermissionPicker({ value, disabled, onChange }: PermissionPickerProps) 
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>{t("Permission mode · applies from the next message")}</Menu.Label>
-        {PERMISSION_OPTIONS.map((o) => (
+        {modes.map((o) => (
           <Menu.Item key={o.value} leftSection={check(o.value === current.value)} onClick={() => onChange(o.value)}>
             <Text size="sm" c={`${o.color}.4`} fw={600}>
               {o.label}

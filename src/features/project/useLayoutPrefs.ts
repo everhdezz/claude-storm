@@ -12,7 +12,7 @@ export interface LayoutPrefs {
   bottomHeight: number;
 }
 
-/** Top to bottom, also on the tool stripe: the wiki sits between the files and the chats, and the plans the chats leave in the queue below them. */
+/** Top to bottom, also on the tool stripe: the wiki sits between the files and the chats, and the queue of plans below them. */
 export const LEFT_ORDER: LeftTool[] = ["projects", "wiki", "chats", "plans"];
 /** Height a stacked tool starts with until it is resized. */
 export const LEFT_DEFAULT_HEIGHT: Record<LeftTool, number> = { projects: 300, wiki: 220, chats: 300, plans: 260 };
